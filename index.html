@@ -6,28 +6,24 @@
   <title>Barcode Scanner</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 720px; margin: 16px auto; padding: 0 12px; background: #111; color: #fff; }
-    video, img { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; display: block; }
-    img { display: none; margin-top: 8px; border: 1px solid #444; }
+    video { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; display: block; }
     .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
     button { flex: 1; min-width: 90px; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; }
-    #scanBtn { background: #8250df; color: #fff; }
     #saveBtn { background: #1f883d; color: #fff; }
     #clearBtn { background: #cf222e; color: #fff; }
     #savePhotoBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
     #dlBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
     label { display: block; font-size: 13px; color: #9ecbff; margin: 10px 0 4px; font-weight: 600; }
     textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; white-space: pre-wrap; }
-    #box { height: 110px; }
+    #box { height: 70px; }
     #savedBox { height: 260px; background: #14221a; border-color: #2ea043; color: #d2f4dc; }
     #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
   </style>
 </head>
 <body>
   <video id="video" autoplay playsinline muted></video>
-  <img id="preview" alt="Captured scan frame" />
 
   <div class="row">
-    <button id="scanBtn" type="button">Capture Frame</button>
     <button id="saveBtn" type="button">Save</button>
     <button id="clearBtn" type="button">Clear</button>
     <button id="savePhotoBtn" type="button">Save Photo</button>
@@ -47,20 +43,17 @@
     const STORAGE_KEY = "hktrade_scans_txt";
 
     const video = document.getElementById("video");
-    const preview = document.getElementById("preview");
     const canvas = document.getElementById("canvas");
     const box = document.getElementById("box");
     const savedBox = document.getElementById("savedBox");
     const status = document.getElementById("status");
 
-    const scanBtn = document.getElementById("scanBtn");
     const saveBtn = document.getElementById("saveBtn");
     const clearBtn = document.getElementById("clearBtn");
     const savePhotoBtn = document.getElementById("savePhotoBtn");
     const dlBtn = document.getElementById("dlBtn");
 
     let memorySaved = "";
-    let lastPhotoDataUrl = "";
     let detector = null;
     let scanning = false;
     let lastCode = "";
@@ -84,23 +77,14 @@
       return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
     }
 
-    function captureFrame() {
+    function savePhotoSilently() {
       const w = video.videoWidth;
       const h = video.videoHeight;
-      if (!w || !h) return "";
+      if (!w || !h) return;
       canvas.width = w;
       canvas.height = h;
       canvas.getContext("2d").drawImage(video, 0, 0, w, h);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
-      lastPhotoDataUrl = dataUrl;
-      preview.src = dataUrl;
-      preview.style.display = "block";
-      return dataUrl;
-    }
-
-    function savePhotoSilently(dataUrl) {
-      const url = dataUrl || captureFrame();
-      if (!url) return;
+      const url = canvas.toDataURL("image/jpeg", 0.92);
       const a = document.createElement("a");
       a.href = url;
       a.download = `scan-${stamp()}.jpg`;
@@ -116,41 +100,54 @@
         .filter(Boolean);
     }
 
-    function saveAll() {
-      const incoming = String(box.value || "")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-
+    function appendUniqueToSaved(codes) {
       const existing = readStorage();
       const base = existing !== null ? existing : memorySaved;
-      const existingSet = new Set(getSavedLines(base));
+      const existingLines = getSavedLines(base);
+      const existingSet = new Set(existingLines);
 
-      const uniqueNew = [];
-      for (const code of incoming) {
-        if (!existingSet.has(code)) {
-          existingSet.add(code);
-          uniqueNew.push(code);
-        }
+      let added = 0;
+      for (const raw of codes) {
+        const code = String(raw || "").trim();
+        if (!code || existingSet.has(code)) continue;
+        existingSet.add(code);
+        existingLines.push(code);
+        added++;
       }
 
-      if (uniqueNew.length) {
-        const updated = base ? `${base}\n${uniqueNew.join("\n")}` : uniqueNew.join("\n");
+      if (added > 0) {
+        const updated = existingLines.join("\n");
         memorySaved = updated;
         writeStorage(updated);
         savedBox.value = updated;
-        status.textContent = `Saved ${uniqueNew.length}`;
-      } else if (incoming.length) {
-        status.textContent = "Duplicate skipped";
       }
-      box.value = "";
+      return added;
+    }
+
+    function handleScannedCode(val) {
+      const code = String(val || "").trim();
+      if (!code) return;
+      if (box.value.trim() !== code) {
+        box.value = code;
+      }
+      const added = appendUniqueToSaved([code]);
+      status.textContent = added > 0 ? `Saved: ${code}` : `Duplicate: ${code}`;
+    }
+
+    function saveAll() {
+      const lines = getSavedLines(box.value);
+      if (!lines.length) return;
+      const latest = lines[lines.length - 1];
+      box.value = latest;
+      const added = appendUniqueToSaved([latest]);
+      status.textContent = added > 0 ? `Saved: ${latest}` : `Duplicate: ${latest}`;
     }
 
     function clearAll() {
       box.value = "";
       memorySaved = "";
-      lastPhotoDataUrl = "";
-      preview.style.display = "none";
+      lastCode = "";
+      lastCodeAt = 0;
       removeStorage();
       savedBox.value = "";
       status.textContent = "Cleared";
@@ -182,9 +179,7 @@
             if (val && (val !== lastCode || now - lastCodeAt > 2500)) {
               lastCode = val;
               lastCodeAt = now;
-              captureFrame();
-              box.value = box.value ? `${box.value}\n${val}` : val;
-              status.textContent = `Detected: ${val}`;
+              handleScannedCode(val);
             }
           }
         }
@@ -193,13 +188,9 @@
       requestAnimationFrame(detectLoop);
     }
 
-    scanBtn.addEventListener("click", () => {
-      captureFrame();
-      status.textContent = "Frame captured";
-    });
     saveBtn.addEventListener("click", saveAll);
     clearBtn.addEventListener("click", clearAll);
-    savePhotoBtn.addEventListener("click", () => savePhotoSilently(captureFrame() || lastPhotoDataUrl));
+    savePhotoBtn.addEventListener("click", savePhotoSilently);
     dlBtn.addEventListener("click", downloadScans);
 
     async function startCamera() {
@@ -230,7 +221,7 @@
     }
 
     const initial = readStorage();
-    memorySaved = initial !== null ? initial : "";
+    memorySaved = initial !== null ? getSavedLines(initial).join("\n") : "";
     savedBox.value = memorySaved;
     startCamera();
   </script>
