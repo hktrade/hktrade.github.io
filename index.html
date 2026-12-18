@@ -1,51 +1,58 @@
-async function loadScans() {
-  try {
-    const latest = await fetchLatestShaAndText();
-    sha = latest.sha;
-    if (!box.value.trim()) box.value = latest.text;
-    status.textContent = getToken() ? "Loaded scans.txt" : "No token set — tap Token";
-  } catch (e) {
-    status.textContent = `Load error: ${e.message}`;
-  }
-}
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scans</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 16px auto; padding: 0 12px; background: #111; color: #fff; }
+    video { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; }
+    .row { display: flex; gap: 10px; margin: 10px 0; }
+    button { flex: 1; padding: 14px; font-size: 16px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    #saveBtn { background: #1f883d; color: #fff; }
+    #clearBtn { background: #cf222e; color: #fff; }
+    #tokenBtn { flex: 0 0 auto; padding: 14px 16px; background: #30363d; color: #fff; }
+    textarea { width: 100%; height: 220px; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
+    #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <video id="video" autoplay playsinline muted></video>
+  <div class="row">
+    <button id="saveBtn" onclick="saveScans()">Save</button>
+    <button id="clearBtn" onclick="clearScans()">Clear</button>
+    <button id="tokenBtn" onclick="setToken()">Token</button>
+  </div>
+  <textarea id="box" placeholder="Scanned tracking numbers appear here..."></textarea>
+  <div id="status"></div>
 
-async function writeScans(text, msg) {
-  const token = getToken();
-  if (!token) {
-    status.textContent = "Missing token — tap Token first";
-    setToken();
-    return;
-  }
+  <script>
+    const OWNER = "hktrade";
+    const REPO = "hktrade.github.io";
+    const PATH = "scans.txt";
+    const STORAGE_KEY = `gh_token_${OWNER}_${REPO}`;
+    const URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`;
 
-  status.textContent = "Saving...";
-  try {
-    const latest = await fetchLatestShaAndText();
-    sha = latest.sha;
+    const video = document.getElementById("video");
+    const box = document.getElementById("box");
+    const status = document.getElementById("status");
+    let sha = null;
+    let lastCode = "";
+    let lastTime = 0;
 
-    const bytes = new TextEncoder().encode(text);
-    const chunkSize = 0x8000;
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    function getToken() {
+      return (localStorage.getItem(STORAGE_KEY) || "").trim();
     }
 
-    const body = {
-      message: msg,
-      content: btoa(bin),
-      ...(sha ? { sha } : {})
-    };
-
-    const res = await fetch(URL, {
-      method: "PUT",
-      headers: { ...headers(), "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`${res.status} ${data.message || "Save failed"}`);
-    if (data.content) sha = data.content.sha;
-    box.value = text;
-    status.textContent = `Saved to scans.txt (${new Date().toLocaleTimeString()})`;
-  } catch (e) {
-    status.textContent = `Save error: ${e.message}`;
-  }
-}
+    function setToken() {
+      const current = getToken();
+      const input = prompt("Paste GitHub fine-grained token (Contents: Read & write):", current);
+      if (input === null) return;
+      const cleaned = input.trim();
+      if (cleaned) {
+        localStorage.setItem(STORAGE_KEY, cleaned);
+        status.textContent = "Token saved in this browser";
+        loadScans();
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
+        status.textContent = "Token cleared";
