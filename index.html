@@ -4,52 +4,68 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Scans</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 24px auto; padding: 0 16px; }
+    .row { display: flex; gap: 12px; margin-bottom: 12px; }
+    button { flex: 1; padding: 14px; font-size: 16px; cursor: pointer; }
+    textarea { width: 100%; height: 260px; font-size: 15px; padding: 10px; box-sizing: border-box; }
+  </style>
 </head>
 <body>
-  <input id="owner" placeholder="owner (e.g. hktrade)">
-  <input id="repo" placeholder="repo (e.g. hktrade.github.io)">
-  <input id="token" type="password" placeholder="GitHub fine-grained token">
-  <button onclick="loadFile()">Load scans.txt</button>
-  <button onclick="saveFile()">Save scans.txt</button><br><br>
-  <textarea id="box" rows="12" cols="60"></textarea>
+  <div class="row">
+    <button onclick="saveScans()">Save</button>
+    <button onclick="clearScans()">Clear</button>
+  </div>
+  <textarea id="box" placeholder="Paste or scan tracking numbers here..."></textarea>
 
   <script>
-    let currentSha = null;
-    const apiUrl = () => {
-      const o = owner.value.trim(), r = repo.value.trim();
-      return `https://api.github.com/repos/${o}/${r}/contents/scans.txt`;
-    };
-    const headers = () => ({
-      "Authorization": `Bearer ${token.value.trim()}`,
+    const OWNER = "YOUR_OWNER";
+    const REPO = "YOUR_REPO";
+    const TOKEN = "YOUR_GITHUB_TOKEN";
+    const PATH = "scans.txt";
+    const URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`;
+    const HEADERS = {
+      "Authorization": `Bearer ${TOKEN}`,
       "Accept": "application/vnd.github+json"
-    });
+    };
 
-    async function loadFile() {
-      const res = await fetch(apiUrl(), { headers: headers() });
+    let sha = null;
+
+    async function loadScans() {
+      const res = await fetch(URL, { headers: HEADERS });
+      if (!res.ok) return;
       const data = await res.json();
-      currentSha = data.sha;
+      sha = data.sha;
       const bytes = Uint8Array.from(atob(data.content.replace(/\n/g, "")), c => c.charCodeAt(0));
       box.value = new TextDecoder().decode(bytes);
     }
 
-    async function saveFile() {
-      const bytes = new TextEncoder().encode(box.value);
+    async function writeScans(text, msg) {
+      const bytes = new TextEncoder().encode(text);
       let bin = "";
       bytes.forEach(b => bin += String.fromCharCode(b));
       const body = {
-        message: "update scans.txt from web",
+        message: msg,
         content: btoa(bin),
-        ...(currentSha ? { sha: currentSha } : {})
+        ...(sha ? { sha } : {})
       };
-      const res = await fetch(apiUrl(), {
+      const res = await fetch(URL, {
         method: "PUT",
-        headers: { ...headers(), "Content-Type": "application/json" },
+        headers: { ...HEADERS, "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
       const data = await res.json();
-      if (data.content) currentSha = data.content.sha;
-      alert(res.ok ? "Saved" : JSON.stringify(data));
+      if (data.content) sha = data.content.sha;
+      alert(res.ok ? "Done" : JSON.stringify(data));
     }
+
+    const saveScans = () => writeScans(box.value, "save scans.txt");
+    async function clearScans() {
+      box.value = "";
+      await writeScans("", "clear scans.txt");
+    }
+
+    loadScans();
   </script>
 </body>
 </html>
