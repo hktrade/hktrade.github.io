@@ -1,0 +1,81 @@
+name: Send OCR Email
+
+on:
+  repository_dispatch:
+    types: [send_ocr_email]
+
+jobs:
+  send-mail:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send email with OCR text and photo
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          SUBJECT: ${{ github.event.client_payload.subject }}
+          TEXT_BODY: ${{ github.event.client_payload.text }}
+          IMAGE_B64: ${{ github.event.client_payload.image_b64 }}
+          IMAGE_EXT: ${{ github.event.client_payload.image_ext }}
+        run: |
+          node -e '
+            const net = require("net");
+            const tls = require("tls");
+            const host = process.env.SMTP_HOST || "smtp.mail.me.com";
+            const port = Number(process.env.SMTP_PORT || 587);
+            const user = process.env.SMTP_USER;
+            const pass = process.env.SMTP_PASS;
+            const to = process.env.MAIL_TO || "nevansir@gmail.com";
+            const subject = process.env.SUBJECT || new Date().toISOString();
+            const text = process.env.TEXT_BODY || "";
+            const img = process.env.IMAGE_B64 || "";
+            const ext = process.env.IMAGE_EXT || "jpg";
+            const boundary = "B_" + Date.now();
+            let raw =
+              `From: ${user}\r\n` +
+              `To: ${to}\r\n` +
+              `Subject: =?UTF-8?B?${Buffer.from(subject).toString("base64")}?=\r\n` +
+              `MIME-Version: 1.0\r\n` +
+              `Content-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n` +
+              `--${boundary}\r\n` +
+              `Content-Type: text/plain; charset="UTF-8"\r\n` +
+              `Content-Transfer-Encoding: base64\r\n\r\n` +
+              `${Buffer.from(text).toString("base64").replace(/(.{76})/g, "$1\r\n")}\r\n`;
+            if (img) {
+              raw +=
+                `--${boundary}\r\n` +
+                `Content-Type: image/${ext}; name="scan.${ext}"\r\n` +
+                `Content-Disposition: attachment; filename="scan.${ext}"\r\n` +
+                `Content-Transfer-Encoding: base64\r\n\r\n` +
+                `${img.replace(/(.{76})/g, "$1\r\n")}\r\n`;
+            }
+            raw += `--${boundary}--\r\n`;
+            const sock = net.connect(port, host, () => {
+              let step = 0, tlsSock = null;
+              const send = (s, cmd) => s.write(cmd + "\r\n");
+              const onData = (s, data) => {
+                const line = data.toString();
+                if (!/^(2|3)\d\d/.test(line.trim().split("\n").pop())) {
+                  console.error(line); process.exit(1);
+                }
+                if (step === 0) { step = 1; send(s, "EHLO github.com"); }
+                else if (step === 1) { step = 2; send(s, "STARTTLS"); }
+                else if (step === 2) {
+                  step = 3;
+                  tlsSock = tls.connect({ socket: s, servername: host }, () => send(tlsSock, "EHLO github.com"));
+                  tlsSock.on("data", (d) => onData(tlsSock, d));
+                }
+                else if (step === 3) { step = 4; send(tlsSock, "AUTH LOGIN"); }
+                else if (step === 4) { step = 5; send(tlsSock, Buffer.from(user).toString("base64")); }
+                else if (step === 5) { step = 6; send(tlsSock, Buffer.from(pass).toString("base64")); }
+                else if (step === 6) { step = 7; send(tlsSock, `MAIL FROM:<${user}>`); }
+                else if (step === 7) { step = 8; send(tlsSock, `RCPT TO:<${to}>`); }
+                else if (step === 8) { step = 9; send(tlsSock, "DATA"); }
+                else if (step === 9) { step = 10; send(tlsSock, raw + "\r\n."); }
+                else if (step === 10) { step = 11; send(tlsSock, "QUIT"); process.exit(0); }
+              };
+              sock.on("data", (d) => onData(sock, d));
+            });
+          '
