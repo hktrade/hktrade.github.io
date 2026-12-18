@@ -15,6 +15,7 @@
     textarea { width: 100%; height: 220px; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
     #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
   </style>
+  <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
 </head>
 <body>
   <video id="video" autoplay playsinline muted></video>
@@ -23,19 +24,15 @@
     <button id="clearBtn" onclick="clearScans()">Clear</button>
     <button id="tokenBtn" onclick="setToken()">Token</button>
   </div>
-  <textarea id="box" placeholder="Scanned tracking numbers appear here..."></textarea>
+  <textarea id="box" placeholder="Scanned tracking numbers appear here (or type/paste to test)..."></textarea>
   <div id="status"></div>
 
   <script>
     const OWNER = "hktrade";
     const REPO = "hktrade.github.io";
     const PATH = "scans.txt";
-    const DEFAULT_TOKEN = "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";
     const STORAGE_KEY = `gh_token_${OWNER}_${REPO}`;
-    const URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`;
-
-    // Always overwrite any stale 403 token saved in localStorage on load
-    localStorage.setItem(STORAGE_KEY, DEFAULT_TOKEN);
+    const API_URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`;
 
     const video = document.getElementById("video");
     const box = document.getElementById("box");
@@ -45,27 +42,28 @@
     let lastTime = 0;
 
     function getToken() {
-      return (localStorage.getItem(STORAGE_KEY) || DEFAULT_TOKEN).trim();
+      return (localStorage.getItem(STORAGE_KEY) || "").trim();
     }
 
     function setToken() {
       const current = getToken();
-      const input = prompt("Paste GitHub token (repo scope):", current);
+      const input = prompt("Paste GitHub token (classic repo scope or fine-grained Contents Read & write):", current);
       if (input === null) return;
       const cleaned = input.trim();
       if (cleaned) {
         localStorage.setItem(STORAGE_KEY, cleaned);
-        status.textContent = "Token saved";
+        status.textContent = "Token saved in localStorage";
         loadScans();
       } else {
-        localStorage.setItem(STORAGE_KEY, DEFAULT_TOKEN);
-        status.textContent = "Token reset to default";
+        localStorage.removeItem(STORAGE_KEY);
+        status.textContent = "Token cleared";
       }
     }
 
     function headers() {
+      const t = getToken();
       return {
-        "Authorization": `token ${getToken()}`,
+        ...(t ? { "Authorization": `Bearer ${t}` } : {}),
         "Accept": "application/vnd.github+json"
       };
     }
@@ -81,8 +79,20 @@
       return "Unknown";
     }
 
+    function recordCode(raw) {
+      const code = (raw || "").trim();
+      const now = Date.now();
+      if (!code || (code === lastCode && now - lastTime < 2500)) return;
+      lastCode = code;
+      lastTime = now;
+      const line = `${detectCourier(code)} | ${code}`;
+      box.value = (box.value ? box.value + "\n" : "") + line;
+      status.textContent = `Scanned: ${line}`;
+      if (navigator.vibrate) navigator.vibrate(150);
+    }
+
     async function fetchLatestShaAndText() {
-      const res = await fetch(`${URL}?t=${Date.now()}`, { headers: headers(), cache: "no-store" });
+      const res = await fetch(`${API_URL}?t=${Date.now()}`, { headers: headers(), cache: "no-store" });
       if (res.status === 404) return { sha: null, text: "" };
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -98,32 +108,35 @@
         const latest = await fetchLatestShaAndText();
         sha = latest.sha;
         if (!box.value.trim()) box.value = latest.text;
-        status.textContent = "Loaded scans.txt";
+        status.textContent = getToken() ? "Loaded scans.txt" : "No token set — tap Token";
       } catch (e) {
         status.textContent = `Load error: ${e.message}`;
       }
     }
 
     async function writeScans(text, msg) {
+      const token = getToken();
+      if (!token) {
+        status.textContent = "Missing token — tap Token first";
+        setToken();
+        return;
+      }
       status.textContent = "Saving...";
       try {
         const latest = await fetchLatestShaAndText();
         sha = latest.sha;
-
         const bytes = new TextEncoder().encode(text);
         const chunkSize = 0x8000;
         let bin = "";
         for (let i = 0; i < bytes.length; i += chunkSize) {
           bin += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
         }
-
         const body = {
           message: msg,
           content: btoa(bin),
           ...(sha ? { sha } : {})
         };
-
-        const res = await fetch(URL, {
+        const res = await fetch(API_URL, {
           method: "PUT",
           headers: { ...headers(), "Content-Type": "application/json" },
           body: JSON.stringify(body)
@@ -151,34 +164,31 @@
       video.srcObject = stream;
       await video.play();
 
-      if (!("BarcodeDetector" in window)) {
-        status.textContent = "BarcodeDetector not supported in this browser";
+      if ("BarcodeDetector" in window) {
+        const detector = new BarcodeDetector({
+          formats: ["code_128", "code_39", "ean_13", "qr_code", "data_matrix"]
+        });
+        const scanLoop = async () => {
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length > 0) recordCode(codes[0].rawValue);
+          } catch (_) {}
+          requestAnimationFrame(scanLoop);
+        };
+        requestAnimationFrame(scanLoop);
         return;
       }
 
-      const detector = new BarcodeDetector({
-        formats: ["code_128", "code_39", "ean_13", "qr_code", "data_matrix"]
-      });
+      if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+        status.textContent = "Using ZXing fallback scanner";
+        const reader = new window.ZXing.BrowserMultiFormatReader();
+        reader.decodeFromVideoElementContinuously(video, (result) => {
+          if (result) recordCode(result.getText());
+        });
+        return;
+      }
 
-      const scanLoop = async () => {
-        try {
-          const codes = await detector.detect(video);
-          if (codes.length > 0) {
-            const code = codes[0].rawValue.trim();
-            const now = Date.now();
-            if (code && (code !== lastCode || now - lastTime > 2500)) {
-              lastCode = code;
-              lastTime = now;
-              const line = `${detectCourier(code)} | ${code}`;
-              box.value = (box.value ? box.value + "\n" : "") + line;
-              status.textContent = `Scanned: ${line}`;
-              if (navigator.vibrate) navigator.vibrate(150);
-            }
-          }
-        } catch (_) {}
-        requestAnimationFrame(scanLoop);
-      };
-      requestAnimationFrame(scanLoop);
+      status.textContent = "BarcodeDetector not supported — type/paste codes manually";
     }
 
     loadScans();
