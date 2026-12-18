@@ -30,8 +30,12 @@
     const OWNER = "hktrade";
     const REPO = "hktrade.github.io";
     const PATH = "scans.txt";
+    const DEFAULT_TOKEN = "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";
     const STORAGE_KEY = `gh_token_${OWNER}_${REPO}`;
     const URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`;
+
+    // Always overwrite any stale 403 token saved in localStorage on load
+    localStorage.setItem(STORAGE_KEY, DEFAULT_TOKEN);
 
     const video = document.getElementById("video");
     const box = document.getElementById("box");
@@ -41,28 +45,27 @@
     let lastTime = 0;
 
     function getToken() {
-      return (localStorage.getItem(STORAGE_KEY) || "").trim();
+      return (localStorage.getItem(STORAGE_KEY) || DEFAULT_TOKEN).trim();
     }
 
     function setToken() {
       const current = getToken();
-      const input = prompt("Paste GitHub fine-grained token (Contents: Read & write):", current);
+      const input = prompt("Paste GitHub token (repo scope):", current);
       if (input === null) return;
       const cleaned = input.trim();
       if (cleaned) {
         localStorage.setItem(STORAGE_KEY, cleaned);
-        status.textContent = "Token saved in this browser";
+        status.textContent = "Token saved";
         loadScans();
       } else {
-        localStorage.removeItem(STORAGE_KEY);
-        status.textContent = "Token cleared";
+        localStorage.setItem(STORAGE_KEY, DEFAULT_TOKEN);
+        status.textContent = "Token reset to default";
       }
     }
 
     function headers() {
-      const t = getToken();
       return {
-        ...(t ? { "Authorization": `Bearer ${t}` } : {}),
+        "Authorization": `token ${getToken()}`,
         "Accept": "application/vnd.github+json"
       };
     }
@@ -79,7 +82,7 @@
     }
 
     async function fetchLatestShaAndText() {
-      const res = await fetch(URL, { headers: headers(), cache: "no-store" });
+      const res = await fetch(`${URL}?t=${Date.now()}`, { headers: headers(), cache: "no-store" });
       if (res.status === 404) return { sha: null, text: "" };
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -95,20 +98,13 @@
         const latest = await fetchLatestShaAndText();
         sha = latest.sha;
         if (!box.value.trim()) box.value = latest.text;
-        status.textContent = getToken() ? "Loaded scans.txt" : "No token set — tap Token";
+        status.textContent = "Loaded scans.txt";
       } catch (e) {
         status.textContent = `Load error: ${e.message}`;
       }
     }
 
     async function writeScans(text, msg) {
-      const token = getToken();
-      if (!token) {
-        status.textContent = "Missing token — tap Token first";
-        setToken();
-        return;
-      }
-
       status.textContent = "Saving...";
       try {
         const latest = await fetchLatestShaAndText();
