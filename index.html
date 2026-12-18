@@ -7,11 +7,12 @@
   <style>
     body { font-family: system-ui, sans-serif; max-width: 520px; margin: 16px auto; padding: 0 12px; background: #111; color: #fff; }
     video { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; }
-    .row { display: flex; gap: 10px; margin: 10px 0; }
-    button { flex: 1; padding: 14px; font-size: 16px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    .row { display: flex; gap: 8px; margin: 10px 0; }
+    button { flex: 1; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; }
     #saveBtn { background: #1f883d; color: #fff; }
     #clearBtn { background: #cf222e; color: #fff; }
-    #tokenBtn { flex: 0 0 auto; padding: 14px 16px; background: #30363d; color: #fff; }
+    #testBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
+    #tokenBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
     textarea { width: 100%; height: 220px; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
     #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
   </style>
@@ -22,6 +23,7 @@
   <div class="row">
     <button id="saveBtn" onclick="saveScans()">Save</button>
     <button id="clearBtn" onclick="clearScans()">Clear</button>
+    <button id="testBtn" onclick="testAuth()">Test</button>
     <button id="tokenBtn" onclick="setToken()">Token</button>
   </div>
   <textarea id="box" placeholder="Scanned tracking numbers appear here..."></textarea>
@@ -41,31 +43,65 @@
     let lastCode = "";
     let lastTime = 0;
 
+    function cleanToken(raw) {
+      return String(raw || "").replace(/[^\x21-\x7E]/g, "").trim();
+    }
+
     function getToken() {
-      return (localStorage.getItem(STORAGE_KEY) || "").replace(/\s+/g, "");
+      return cleanToken(localStorage.getItem(STORAGE_KEY));
     }
 
     function setToken() {
       const current = getToken();
-      const input = prompt("Paste GitHub token (no spaces):", current);
+      const input = prompt("Paste GitHub token:", current);
       if (input === null) return;
-      const cleaned = input.replace(/\s+/g, "");
+      const cleaned = cleanToken(input);
       if (cleaned) {
         localStorage.setItem(STORAGE_KEY, cleaned);
-        status.textContent = `Token saved (${cleaned.slice(0, 7)}...) — loading...`;
-        loadScans();
+        status.textContent = `Saved (${cleaned.slice(0, 7)}..., len=${cleaned.length})`;
+        testAuth();
       } else {
         localStorage.removeItem(STORAGE_KEY);
         status.textContent = "Token cleared";
       }
     }
 
-    function headers() {
-      const t = getToken();
+    function authHeader(token) {
+      if (!token) return null;
+      return token.startsWith("github_pat_") ? `Bearer ${token}` : `token ${token}`;
+    }
+
+    function apiHeaders(token) {
+      const auth = authHeader(token);
       return {
-        ...(t ? { "Authorization": `Bearer ${t}` } : {}),
+        ...(auth ? { "Authorization": auth } : {}),
         "Accept": "application/vnd.github+json"
       };
+    }
+
+    async function testAuth() {
+      const token = getToken();
+      if (!token) {
+        status.textContent = "No token stored — tap Token";
+        return;
+      }
+      status.textContent = "Testing token...";
+      try {
+        const res = await fetch("https://api.github.com/user", {
+          headers: apiHeaders(token),
+          cache: "no-store"
+        });
+        const data = await res.json().catch(() => ({}));
+        const scopes = res.headers.get("x-oauth-scopes") || "none";
+        if (!res.ok) {
+          status.textContent = `Auth failed: ${res.status} ${data.message || ""} [len=${token.length}, scopes=${scopes}]`;
+          return;
+        }
+        status.textContent = `Auth OK as ${data.login} [scopes=${scopes}]`;
+        loadScans();
+      } catch (e) {
+        status.textContent = `Auth error: ${e.message}`;
+      }
     }
 
     function detectCourier(code) {
@@ -91,13 +127,15 @@
       if (navigator.vibrate) navigator.vibrate(150);
     }
 
-    async function fetchLatestShaAndText() {
-      const res = await fetch(`${API_URL}?t=${Date.now()}`, { headers: headers(), cache: "no-store" });
+    async function fetchLatestShaAndText(token) {
+      const res = await fetch(`${API_URL}?t=${Date.now()}`, {
+        headers: apiHeaders(token),
+        cache: "no-store"
+      });
       if (res.status === 404) return { sha: null, text: "" };
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const scopes = res.headers.get("x-oauth-scopes") || "none";
-        throw new Error(`${res.status} ${data.message || "Load failed"} [scopes: ${scopes}]`);
+        throw new Error(`${res.status} ${data.message || "Load failed"}`);
       }
       const bytes = Uint8Array.from(atob((data.content || "").replace(/\n/g, "")), c => c.charCodeAt(0));
       return { sha: data.sha, text: new TextDecoder().decode(bytes) };
@@ -110,7 +148,7 @@
         return;
       }
       try {
-        const latest = await fetchLatestShaAndText();
+        const latest = await fetchLatestShaAndText(token);
         sha = latest.sha;
         if (!box.value.trim()) box.value = latest.text;
         status.textContent = `Loaded scans.txt (${token.slice(0, 7)}...)`;
@@ -128,7 +166,7 @@
       }
       status.textContent = "Saving...";
       try {
-        const latest = await fetchLatestShaAndText();
+        const latest = await fetchLatestShaAndText(token);
         sha = latest.sha;
         const bytes = new TextEncoder().encode(text);
         const chunkSize = 0x8000;
@@ -143,13 +181,12 @@
         };
         const res = await fetch(API_URL, {
           method: "PUT",
-          headers: { ...headers(), "Content-Type": "application/json" },
+          headers: { ...apiHeaders(token), "Content-Type": "application/json" },
           body: JSON.stringify(body)
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const scopes = res.headers.get("x-oauth-scopes") || "none";
-          throw new Error(`${res.status} ${data.message || "Save failed"} [scopes: ${scopes}]`);
+          throw new Error(`${res.status} ${data.message || "Save failed"}`);
         }
         if (data.content) sha = data.content.sha;
         box.value = text;
