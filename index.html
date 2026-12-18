@@ -1,82 +1,55 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html>
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Courier Data Log</title>
-    <!-- ADDED ?v=2 TO FORCE UPDATE -->
-    <style>
-        body { font-family: sans-serif; max-width: 600px; margin: 20px auto; padding: 10px; background: #f4f4f9; }
-        h2 { text-align: center; color: #333; }
-        
-        textarea { 
-            width: 100%; height: 300px; padding: 15px; font-size: 16px; 
-            border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; 
-            font-family: monospace; resize: vertical;
-        }
-
-        .controls { display: flex; gap: 10px; margin-top: 15px; }
-        
-        button { 
-            flex: 1; padding: 15px; font-size: 16px; border: none; 
-            border-radius: 8px; cursor: pointer; font-weight: bold; 
-        }
-
-        .btn-save { background-color: #28a745; color: white; }
-        .btn-clear { background-color: #dc3545; color: white; }
-        .btn-copy { background-color: #007bff; color: white; }
-
-        #status { text-align: center; margin-top: 10px; color: #666; font-size: 14px; }
-    </style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scans</title>
 </head>
 <body>
+  <input id="owner" placeholder="owner (e.g. hktrade)">
+  <input id="repo" placeholder="repo (e.g. hktrade.github.io)">
+  <input id="token" type="password" placeholder="GitHub fine-grained token">
+  <button onclick="loadFile()">Load scans.txt</button>
+  <button onclick="saveFile()">Save scans.txt</button><br><br>
+  <textarea id="box" rows="12" cols="60"></textarea>
 
-    <h2>📋 Courier Scan Log</h2>
-    
-    <textarea id="dataBox" placeholder="Paste scanned info here..."></textarea>
+  <script>
+    let currentSha = null;
+    const apiUrl = () => {
+      const o = owner.value.trim(), r = repo.value.trim();
+      return `https://api.github.com/repos/${o}/${r}/contents/scans.txt`;
+    };
+    const headers = () => ({
+      "Authorization": `Bearer ${token.value.trim()}`,
+      "Accept": "application/vnd.github+json"
+    });
 
-    <div class="controls">
-        <button class="btn-copy" onclick="copyText()">Copy All</button>
-        <button class="btn-save" onclick="saveData()">Save</button>
-        <button class="btn-clear" onclick="clearData()">Clear</button>
-    </div>
+    async function loadFile() {
+      const res = await fetch(apiUrl(), { headers: headers() });
+      const data = await res.json();
+      currentSha = data.sha;
+      const bytes = Uint8Array.from(atob(data.content.replace(/\n/g, "")), c => c.charCodeAt(0));
+      box.value = new TextDecoder().decode(bytes);
+    }
 
-    <div id="status"></div>
-
-    <script>
-        const dataBox = document.getElementById('dataBox');
-        const status = document.getElementById('status');
-
-        window.onload = function() {
-            const saved = localStorage.getItem('courierLogs');
-            if (saved) {
-                dataBox.value = saved;
-            }
-        };
-
-        function saveData() {
-            localStorage.setItem('courierLogs', dataBox.value);
-            showStatus("✅ Data saved locally!");
-        }
-
-        function clearData() {
-            if(confirm("Are you sure you want to delete all logs?")) {
-                dataBox.value = "";
-                localStorage.removeItem('courierLogs');
-                showStatus("🗑️ All data cleared.");
-            }
-        }
-
-        function copyText() {
-            dataBox.select();
-            document.execCommand("copy");
-            showStatus("📋 Copied to clipboard!");
-        }
-
-        function showStatus(msg) {
-            status.innerText = msg;
-            setTimeout(() => { status.innerText = ""; }, 2000);
-        }
-    </script>
+    async function saveFile() {
+      const bytes = new TextEncoder().encode(box.value);
+      let bin = "";
+      bytes.forEach(b => bin += String.fromCharCode(b));
+      const body = {
+        message: "update scans.txt from web",
+        content: btoa(bin),
+        ...(currentSha ? { sha: currentSha } : {})
+      };
+      const res = await fetch(apiUrl(), {
+        method: "PUT",
+        headers: { ...headers(), "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (data.content) currentSha = data.content.sha;
+      alert(res.ok ? "Saved" : JSON.stringify(data));
+    }
+  </script>
 </body>
 </html>
