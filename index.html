@@ -52,7 +52,7 @@
       const cleaned = input.replace(/\s+/g, "");
       if (cleaned) {
         localStorage.setItem(STORAGE_KEY, cleaned);
-        status.textContent = "Token saved — loading...";
+        status.textContent = `Token saved (${cleaned.slice(0, 7)}...) — loading...`;
         loadScans();
       } else {
         localStorage.removeItem(STORAGE_KEY);
@@ -62,9 +62,8 @@
 
     function headers() {
       const t = getToken();
-      const auth = t.startsWith("github_pat_") ? `Bearer ${t}` : `token ${t}`;
       return {
-        ...(t ? { "Authorization": auth } : {}),
+        ...(t ? { "Authorization": `Bearer ${t}` } : {}),
         "Accept": "application/vnd.github+json"
       };
     }
@@ -95,11 +94,11 @@
     async function fetchLatestShaAndText() {
       const res = await fetch(`${API_URL}?t=${Date.now()}`, { headers: headers(), cache: "no-store" });
       if (res.status === 404) return { sha: null, text: "" };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(`${res.status} ${err.message || "Load failed"}`);
+        const scopes = res.headers.get("x-oauth-scopes") || "none";
+        throw new Error(`${res.status} ${data.message || "Load failed"} [scopes: ${scopes}]`);
       }
-      const data = await res.json();
       const bytes = Uint8Array.from(atob((data.content || "").replace(/\n/g, "")), c => c.charCodeAt(0));
       return { sha: data.sha, text: new TextDecoder().decode(bytes) };
     }
@@ -148,7 +147,10 @@
           body: JSON.stringify(body)
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(`${res.status} ${data.message || "Save failed"}`);
+        if (!res.ok) {
+          const scopes = res.headers.get("x-oauth-scopes") || "none";
+          throw new Error(`${res.status} ${data.message || "Save failed"} [scopes: ${scopes}]`);
+        }
         if (data.content) sha = data.content.sha;
         box.value = text;
         status.textContent = `Saved to scans.txt (${new Date().toLocaleTimeString()})`;
