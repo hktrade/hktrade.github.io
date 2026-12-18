@@ -7,7 +7,7 @@
   <style>
     body { font-family: system-ui, sans-serif; max-width: 520px; margin: 16px auto; padding: 0 12px; background: #111; color: #fff; }
     video, img { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; display: block; }
-    img { display: none; margin-top: 8px; }
+    img { display: none; margin-top: 8px; border: 1px solid #444; }
     .row { display: flex; gap: 8px; margin: 10px 0; }
     button, .file-btn { flex: 1; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; text-align: center; box-sizing: border-box; }
     .file-btn { background: #262c36; color: #fff; display: inline-block; }
@@ -47,7 +47,7 @@
 
   <label for="savedBox">Saved ocr.txt (accumulated)</label>
   <textarea id="savedBox" readonly placeholder="Saved ocr.txt content will show here..."></textarea>
-  <div id="status"></div>
+  <div id="status">Starting camera...</div>
 
   <canvas id="canvas" style="display:none;"></canvas>
 
@@ -83,24 +83,27 @@
     }
 
     function cleanOcrLine(text) {
-      return String(text || "")
-        .replace(/\s+/g, " ")
-        .trim();
+      return String(text || "").replace(/\s+/g, " ").trim();
     }
 
     async function runOcr(source) {
-      if (busy) return;
+      if (busy) {
+        status.textContent = "OCR already running — wait a moment";
+        return;
+      }
       if (!window.Tesseract) {
-        status.textContent = "OCR engine failed to load — type/paste manually";
+        status.textContent = "Tesseract not loaded — type/paste manually";
         return;
       }
       busy = true;
-      status.textContent = "Running printed OCR (chi_sim+eng)...";
+      status.textContent = "Loading OCR model (chi_sim+eng)...";
       try {
         const res = await Tesseract.recognize(source, "chi_sim+eng", {
           logger: (m) => {
             if (m.status === "recognizing text" && typeof m.progress === "number") {
               status.textContent = `OCR ${Math.round(m.progress * 100)}%...`;
+            } else if (m.status) {
+              status.textContent = `OCR: ${m.status}`;
             }
           }
         });
@@ -108,24 +111,27 @@
         box.value = line;
         status.textContent = line ? "OCR done — check box, then Save" : "No printed text detected";
       } catch (e) {
-        status.textContent = "OCR error: " + e.message;
+        status.textContent = "OCR error: " + (e && e.message ? e.message : e);
       } finally {
         busy = false;
       }
     }
 
     function snapFromVideo() {
-      if (!video.videoWidth || !video.videoHeight) {
-        status.textContent = "Camera not ready — use Pick Image";
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      if (!w || !h) {
+        status.textContent = "Camera frame not ready yet — tap Pick Image or wait";
         return;
       }
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      canvas.width = w;
+      canvas.height = h;
       const ctx = canvas.getContext("2d");
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(video, 0, 0, w, h);
       const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
       preview.src = dataUrl;
       preview.style.display = "block";
+      status.textContent = `Captured ${w}x${h} — running OCR...`;
       runOcr(dataUrl);
     }
 
@@ -136,6 +142,7 @@
       reader.onload = () => {
         preview.src = reader.result;
         preview.style.display = "block";
+        status.textContent = "Image loaded — running OCR...";
         runOcr(reader.result);
       };
       reader.readAsDataURL(file);
@@ -209,17 +216,5 @@
         status.textContent = "Camera API unavailable — use Pick Image";
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" }
-      });
-      video.srcObject = stream;
-      await video.play();
-    }
-
-    const initial = readStorage();
-    memorySaved = initial !== null ? initial : "";
-    savedBox.value = memorySaved;
-    startCamera().catch(e => status.textContent = "Camera error: " + e.message);
-  </script>
-</body>
-</html>
+      try {
+        const stream
