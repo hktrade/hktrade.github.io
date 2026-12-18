@@ -13,7 +13,7 @@
     #scanBtn { background: #8250df; color: #fff; }
     #saveBtn { background: #1f883d; color: #fff; }
     #clearBtn { background: #cf222e; color: #fff; }
-    #copyBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
+    #savePhotoBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
     #dlBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
     label { display: block; font-size: 13px; color: #9ecbff; margin: 10px 0 4px; font-weight: 600; }
     textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; white-space: pre-wrap; }
@@ -30,7 +30,7 @@
     <button id="scanBtn" type="button">Capture Frame</button>
     <button id="saveBtn" type="button">Save</button>
     <button id="clearBtn" type="button">Clear</button>
-    <button id="copyBtn" type="button">Copy</button>
+    <button id="savePhotoBtn" type="button">Save Photo</button>
     <button id="dlBtn" type="button">scans.txt</button>
   </div>
 
@@ -56,7 +56,7 @@
     const scanBtn = document.getElementById("scanBtn");
     const saveBtn = document.getElementById("saveBtn");
     const clearBtn = document.getElementById("clearBtn");
-    const copyBtn = document.getElementById("copyBtn");
+    const savePhotoBtn = document.getElementById("savePhotoBtn");
     const dlBtn = document.getElementById("dlBtn");
 
     let memorySaved = "";
@@ -98,55 +98,52 @@
       return dataUrl;
     }
 
-    function dataUrlToFile(dataUrl, filename) {
-      const [meta, b64] = dataUrl.split(",");
-      const mime = (meta.match(/data:([^;]+)/) || [, "image/jpeg"])[1];
-      const bin = atob(b64 || "");
-      const arr = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      return new File([arr], filename, { type: mime });
-    }
-
-    async function savePhotoToMobile(dataUrl) {
-      if (!dataUrl) return "no photo";
-      const name = `scan-${stamp()}.jpg`;
-      if (navigator.canShare) {
-        const file = dataUrlToFile(dataUrl, name);
-        if (navigator.canShare({ files: [file] })) {
-          try {
-            await navigator.share({ files: [file], title: name });
-            return `shared ${name}`;
-          } catch (e) {
-            if (e && e.name === "AbortError") return "share cancelled";
-          }
-        }
-      }
+    function savePhotoSilently(dataUrl) {
+      const url = dataUrl || captureFrame();
+      if (!url) return;
       const a = document.createElement("a");
-      a.href = dataUrl;
-      a.download = name;
+      a.href = url;
+      a.download = `scan-${stamp()}.jpg`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      return `downloaded ${name}`;
     }
 
-    async function saveAll() {
-      const text = (box.value || "").trim();
-      const photoUrl = lastPhotoDataUrl || captureFrame();
-      if (!text && !photoUrl) return;
+    function getSavedLines(text) {
+      return String(text || "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    }
 
-      if (text) {
-        const existing = readStorage();
-        const base = existing !== null ? existing : memorySaved;
-        const updated = base ? `${base}\n${text}` : text;
+    function saveAll() {
+      const incoming = String(box.value || "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      const existing = readStorage();
+      const base = existing !== null ? existing : memorySaved;
+      const existingSet = new Set(getSavedLines(base));
+
+      const uniqueNew = [];
+      for (const code of incoming) {
+        if (!existingSet.has(code)) {
+          existingSet.add(code);
+          uniqueNew.push(code);
+        }
+      }
+
+      if (uniqueNew.length) {
+        const updated = base ? `${base}\n${uniqueNew.join("\n")}` : uniqueNew.join("\n");
         memorySaved = updated;
         writeStorage(updated);
         savedBox.value = updated;
-        box.value = "";
+        status.textContent = `Saved ${uniqueNew.length}`;
+      } else if (incoming.length) {
+        status.textContent = "Duplicate skipped";
       }
-
-      const photoMsg = await savePhotoToMobile(photoUrl);
-      status.textContent = `Saved (${photoMsg})`;
+      box.value = "";
     }
 
     function clearAll() {
@@ -157,18 +154,6 @@
       removeStorage();
       savedBox.value = "";
       status.textContent = "Cleared";
-    }
-
-    async function copyText() {
-      const content = savedBox.value || "";
-      try {
-        await navigator.clipboard.writeText(content);
-        status.textContent = "Copied";
-      } catch (_) {
-        savedBox.focus();
-        savedBox.select();
-        try { document.execCommand("copy"); status.textContent = "Copied"; } catch (_) {}
-      }
     }
 
     function downloadScans() {
@@ -214,7 +199,7 @@
     });
     saveBtn.addEventListener("click", saveAll);
     clearBtn.addEventListener("click", clearAll);
-    copyBtn.addEventListener("click", copyText);
+    savePhotoBtn.addEventListener("click", () => savePhotoSilently(captureFrame() || lastPhotoDataUrl));
     dlBtn.addEventListener("click", downloadScans);
 
     async function startCamera() {
