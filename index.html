@@ -14,7 +14,8 @@
     #copyBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
     #dlBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
     label { display: block; font-size: 13px; color: #9ecbff; margin: 10px 0 4px; font-weight: 600; }
-    textarea { width: 100%; height: 180px; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
+    input[type="text"], textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
+    textarea { height: 240px; }
     #savedBox { background: #14221a; border-color: #2ea043; color: #d2f4dc; }
     #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
   </style>
@@ -28,9 +29,9 @@
     <button id="copyBtn" onclick="copyScans()">Copy</button>
     <button id="dlBtn" onclick="downloadScans()">scans.txt</button>
   </div>
-  <label for="box">Current / Scanning</label>
-  <textarea id="box" placeholder="Scanned tracking numbers appear here..."></textarea>
-  <label for="savedBox">Saved scans.txt</label>
+  <label for="box">Latest Scan (1 line)</label>
+  <input id="box" type="text" placeholder="Scanned tracking number..." />
+  <label for="savedBox">Saved scans.txt (accumulated)</label>
   <textarea id="savedBox" readonly placeholder="Saved scans.txt content will show here..."></textarea>
   <div id="status"></div>
 
@@ -54,95 +55,5 @@
       return "Unknown";
     }
 
-    function syncSavedView() {
-      savedBox.value = localStorage.getItem(STORAGE_KEY) || "";
-    }
-
-    function recordCode(raw) {
-      const code = (raw || "").trim();
-      const now = Date.now();
-      if (!code || (code === lastCode && now - lastTime < 2500)) return;
-      lastCode = code;
-      lastTime = now;
-      const line = `${detectCourier(code)} | ${code}`;
-      box.value = (box.value ? box.value + "\n" : "") + line;
-      status.textContent = `Scanned: ${line}`;
-      if (navigator.vibrate) navigator.vibrate(150);
-    }
-
-    function saveLocal() {
-      localStorage.setItem(STORAGE_KEY, box.value);
-      syncSavedView();
-      status.textContent = `Saved locally (${new Date().toLocaleTimeString()})`;
-    }
-
-    function clearLocal() {
-      box.value = "";
-      localStorage.removeItem(STORAGE_KEY);
-      syncSavedView();
-      status.textContent = "Cleared";
-    }
-
-    async function copyScans() {
-      const content = savedBox.value || box.value;
-      try {
-        await navigator.clipboard.writeText(content);
-        status.textContent = "Copied to clipboard";
-      } catch (_) {
-        savedBox.select();
-        document.execCommand("copy");
-        status.textContent = "Copied";
-      }
-    }
-
-    function downloadScans() {
-      const content = savedBox.value || box.value;
-      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "scans.txt";
-      a.click();
-      URL.revokeObjectURL(a.href);
-      status.textContent = "Downloaded scans.txt";
-    }
-
-    async function startCamera() {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" }
-      });
-      video.srcObject = stream;
-      await video.play();
-
-      if ("BarcodeDetector" in window) {
-        const detector = new BarcodeDetector({
-          formats: ["code_128", "code_39", "ean_13", "qr_code", "data_matrix"]
-        });
-        const scanLoop = async () => {
-          try {
-            const codes = await detector.detect(video);
-            if (codes.length > 0) recordCode(codes[0].rawValue);
-          } catch (_) {}
-          requestAnimationFrame(scanLoop);
-        };
-        requestAnimationFrame(scanLoop);
-        return;
-      }
-
-      if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
-        const reader = new window.ZXing.BrowserMultiFormatReader();
-        reader.decodeFromVideoElementContinuously(video, (result) => {
-          if (result) recordCode(result.getText());
-        });
-        return;
-      }
-
-      status.textContent = "Scanner not supported — type/paste codes manually";
-    }
-
-    const initial = localStorage.getItem(STORAGE_KEY) || "";
-    box.value = initial;
-    savedBox.value = initial;
-    startCamera().catch(e => status.textContent = "Camera error: " + e.message);
-  </script>
-</body>
-</html>
+    function getSaved() {
+      return localStorage.getItem(STORAGE_KEY)
