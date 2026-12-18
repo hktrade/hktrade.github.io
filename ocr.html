@@ -1,22 +1,4 @@
-Stop right here—**do not put `ftzg-xtvo-mhdk-smtg` into `ocr.html` or push it to GitHub**.
 
-### Security & Technical Reality
-
-1. **Never embed an app-specific password in client-side HTML:** Any code in `hktrade.github.io/ocr.html` is public in the browser. Anyone who opens View Source gets your credential and can send mail as you.
-2. **Browsers cannot speak SMTP directly:** Static HTML on GitHub Pages can't send an email with an attachment (`ocr.txt` / scanned photo) via an app-specific password—SMTP requires a server-side backend or worker.
-3. **Rotate that password now:** Since you pasted the app-specific password in chat, revoke/regenerate it in your account settings right away.
-
-### What You *Can* Do Safely
-
-* **Keep `ocr.html` client-side only:**
-* Only output text when OCR actually finds words (no filler status text inside `#box`).
-* Keep the multi-line `Enter` preservation and `localStorage` accumulation into `#savedBox`.
-
-
-* **Send via a server/worker (if you want an "Email" button):** Route the button to a small backend endpoint (e.g., Cloudflare Worker / Apps Script / Python script on your own server) that holds the secret in environment variables and sends the text + photo.
-* **Zero-backend alternative:** Use `Copy` / `ocr.txt` download on the phone and attach the photo in your mail client manually.
-
-```html
 <!doctype html>
 <html>
 <head>
