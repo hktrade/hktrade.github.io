@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Courier Data Log</title>
+    <!-- ADDED ?v=2 TO FORCE UPDATE -->
     <style>
         body { font-family: sans-serif; max-width: 600px; margin: 20px auto; padding: 10px; background: #f4f4f9; }
         h2 { text-align: center; color: #333; }
@@ -46,7 +47,6 @@
         const dataBox = document.getElementById('dataBox');
         const status = document.getElementById('status');
 
-        // 1. Load saved data when page opens
         window.onload = function() {
             const saved = localStorage.getItem('courierLogs');
             if (saved) {
@@ -54,13 +54,11 @@
             }
         };
 
-        // 2. Save to Local Storage
         function saveData() {
             localStorage.setItem('courierLogs', dataBox.value);
             showStatus("✅ Data saved locally!");
         }
 
-        // 3. Clear everything
         function clearData() {
             if(confirm("Are you sure you want to delete all logs?")) {
                 dataBox.value = "";
@@ -69,7 +67,6 @@
             }
         }
 
-        // 4. Copy to Clipboard
         function copyText() {
             dataBox.select();
             document.execCommand("copy");
