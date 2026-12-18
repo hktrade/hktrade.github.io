@@ -24,7 +24,7 @@
     <button id="clearBtn" onclick="clearScans()">Clear</button>
     <button id="tokenBtn" onclick="setToken()">Token</button>
   </div>
-  <textarea id="box" placeholder="Scanned tracking numbers appear here (or type/paste to test)..."></textarea>
+  <textarea id="box" placeholder="Scanned tracking numbers appear here..."></textarea>
   <div id="status"></div>
 
   <script>
@@ -42,17 +42,17 @@
     let lastTime = 0;
 
     function getToken() {
-      return (localStorage.getItem(STORAGE_KEY) || "").trim();
+      return (localStorage.getItem(STORAGE_KEY) || "").replace(/\s+/g, "");
     }
 
     function setToken() {
       const current = getToken();
-      const input = prompt("Paste GitHub token (classic repo scope or fine-grained Contents Read & write):", current);
+      const input = prompt("Paste GitHub token (no spaces):", current);
       if (input === null) return;
-      const cleaned = input.trim();
+      const cleaned = input.replace(/\s+/g, "");
       if (cleaned) {
         localStorage.setItem(STORAGE_KEY, cleaned);
-        status.textContent = "Token saved in localStorage";
+        status.textContent = "Token saved — loading...";
         loadScans();
       } else {
         localStorage.removeItem(STORAGE_KEY);
@@ -62,8 +62,9 @@
 
     function headers() {
       const t = getToken();
+      const auth = t.startsWith("github_pat_") ? `Bearer ${t}` : `token ${t}`;
       return {
-        ...(t ? { "Authorization": `Bearer ${t}` } : {}),
+        ...(t ? { "Authorization": auth } : {}),
         "Accept": "application/vnd.github+json"
       };
     }
@@ -104,11 +105,16 @@
     }
 
     async function loadScans() {
+      const token = getToken();
+      if (!token) {
+        status.textContent = "Tap Token to paste your GitHub token";
+        return;
+      }
       try {
         const latest = await fetchLatestShaAndText();
         sha = latest.sha;
         if (!box.value.trim()) box.value = latest.text;
-        status.textContent = getToken() ? "Loaded scans.txt" : "No token set — tap Token";
+        status.textContent = `Loaded scans.txt (${token.slice(0, 7)}...)`;
       } catch (e) {
         status.textContent = `Load error: ${e.message}`;
       }
@@ -180,7 +186,6 @@
       }
 
       if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
-        status.textContent = "Using ZXing fallback scanner";
         const reader = new window.ZXing.BrowserMultiFormatReader();
         reader.decodeFromVideoElementContinuously(video, (result) => {
           if (result) recordCode(result.getText());
@@ -188,7 +193,7 @@
         return;
       }
 
-      status.textContent = "BarcodeDetector not supported — type/paste codes manually";
+      status.textContent = "Scanner not supported — type/paste codes manually";
     }
 
     loadScans();
