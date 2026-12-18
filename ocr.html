@@ -1,3 +1,22 @@
+Stop right here—**do not put `ftzg-xtvo-mhdk-smtg` into `ocr.html` or push it to GitHub**.
+
+### Security & Technical Reality
+
+1. **Never embed an app-specific password in client-side HTML:** Any code in `hktrade.github.io/ocr.html` is public in the browser. Anyone who opens View Source gets your credential and can send mail as you.
+2. **Browsers cannot speak SMTP directly:** Static HTML on GitHub Pages can't send an email with an attachment (`ocr.txt` / scanned photo) via an app-specific password—SMTP requires a server-side backend or worker.
+3. **Rotate that password now:** Since you pasted the app-specific password in chat, revoke/regenerate it in your account settings right away.
+
+### What You *Can* Do Safely
+
+* **Keep `ocr.html` client-side only:**
+* Only output text when OCR actually finds words (no filler status text inside `#box`).
+* Keep the multi-line `Enter` preservation and `localStorage` accumulation into `#savedBox`.
+
+
+* **Send via a server/worker (if you want an "Email" button):** Route the button to a small backend endpoint (e.g., Cloudflare Worker / Apps Script / Python script on your own server) that holds the secret in environment variables and sends the text + photo.
+* **Zero-backend alternative:** Use `Copy` / `ocr.txt` download on the phone and attach the photo in your mail client manually.
+
+```html
 <!doctype html>
 <html>
 <head>
@@ -5,21 +24,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OCR</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 16px auto; padding: 0 12px; background: #111; color: #fff; }
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 16px auto; padding: 0 12px; background: #111; color: #fff; }
     video, img { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; display: block; }
     img { display: none; margin-top: 8px; border: 1px solid #444; }
-    .row { display: flex; gap: 8px; margin: 10px 0; }
-    button, .file-btn { flex: 1; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; text-align: center; box-sizing: border-box; }
+    .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+    button, .file-btn { flex: 1; min-width: 110px; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; text-align: center; box-sizing: border-box; }
     .file-btn { background: #262c36; color: #fff; display: inline-block; }
     #snapBtn { background: #8250df; color: #fff; }
     #saveBtn { background: #1f883d; color: #fff; }
     #clearBtn { background: #cf222e; color: #fff; }
     #copyBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
     #dlBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
+    #mailBtn { background: #0969da; color: #fff; }
     label { display: block; font-size: 13px; color: #9ecbff; margin: 10px 0 4px; font-weight: 600; }
-    input[type="text"], textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
-    textarea { height: 240px; }
-    #savedBox { background: #14221a; border-color: #2ea043; color: #d2f4dc; }
+    textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; white-space: pre-wrap; }
+    #box { height: 150px; }
+    #savedBox { height: 260px; background: #14221a; border-color: #2ea043; color: #d2f4dc; }
     #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
     input[type="file"] { display: none; }
   </style>
@@ -40,19 +60,22 @@
     <button id="clearBtn" type="button">Clear</button>
     <button id="copyBtn" type="button">Copy</button>
     <button id="dlBtn" type="button">ocr.txt</button>
+    <button id="mailBtn" type="button">Email</button>
   </div>
 
-  <label for="box">Latest OCR (1 line)</label>
-  <input id="box" type="text" placeholder="Printed Chinese/English text..." />
+  <label for="box">Latest OCR (multi-line, Enter kept)</label>
+  <textarea id="box" placeholder=""></textarea>
 
-  <label for="savedBox">Saved ocr.txt (accumulated)</label>
-  <textarea id="savedBox" readonly placeholder="Saved ocr.txt content will show here..."></textarea>
+  <label for="savedBox">Saved ocr.txt (accumulated, Enter kept)</label>
+  <textarea id="savedBox" readonly placeholder=""></textarea>
   <div id="status">Starting camera...</div>
 
   <canvas id="canvas" style="display:none;"></canvas>
 
   <script>
     const STORAGE_KEY = "hktrade_ocr_txt";
+    const MAIL_ENDPOINT = ""; // Set to your backend/Worker URL (never put SMTP passwords in HTML)
+
     const video = document.getElementById("video");
     const preview = document.getElementById("preview");
     const canvas = document.getElementById("canvas");
@@ -66,8 +89,10 @@
     const clearBtn = document.getElementById("clearBtn");
     const copyBtn = document.getElementById("copyBtn");
     const dlBtn = document.getElementById("dlBtn");
+    const mailBtn = document.getElementById("mailBtn");
 
     let memorySaved = "";
+    let lastPhotoDataUrl = "";
     let busy = false;
 
     function readStorage() {
@@ -82,35 +107,33 @@
       try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
     }
 
-    function cleanOcrLine(text) {
-      return String(text || "").replace(/\s+/g, " ").trim();
+    function normalizeKeepEnter(text) {
+      return String(text || "")
+        .replace(/\r\n?/g, "\n")
+        .split("\n")
+        .map((line) => line.replace(/[ \t]+/g, " ").trim())
+        .filter((line, idx, arr) => !(line === "" && (idx === 0 || idx === arr.length - 1)))
+        .join("\n");
     }
 
     async function runOcr(source) {
-      if (busy) {
-        status.textContent = "OCR already running — wait a moment";
-        return;
-      }
-      if (!window.Tesseract) {
-        status.textContent = "Tesseract not loaded — type/paste manually";
-        return;
-      }
+      if (busy) return;
+      if (!window.Tesseract) return;
       busy = true;
-      status.textContent = "Loading OCR model (chi_sim+eng)...";
+      status.textContent = "Running OCR...";
       try {
         const res = await Tesseract.recognize(source, "chi_sim+eng", {
           logger: (m) => {
             if (m.status === "recognizing text" && typeof m.progress === "number") {
               status.textContent = `OCR ${Math.round(m.progress * 100)}%...`;
-            } else if (m.status) {
-              status.textContent = `OCR: ${m.status}`;
             }
           }
         });
-        const line = cleanOcrLine(res && res.data ? res.data.text : "");
-        box.value = line;
-        status.textContent = line ? "OCR done — check box, then Save" : "No printed text detected";
+        const text = normalizeKeepEnter(res && res.data ? res.data.text : "");
+        box.value = text; // empty string when no words found
+        status.textContent = text ? "OCR done" : "";
       } catch (e) {
+        box.value = "";
         status.textContent = "OCR error: " + (e && e.message ? e.message : e);
       } finally {
         busy = false;
@@ -120,18 +143,15 @@
     function snapFromVideo() {
       const w = video.videoWidth;
       const h = video.videoHeight;
-      if (!w || !h) {
-        status.textContent = "Camera frame not ready yet — tap Pick Image or wait";
-        return;
-      }
+      if (!w || !h) return;
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext("2d");
       ctx.drawImage(video, 0, 0, w, h);
       const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+      lastPhotoDataUrl = dataUrl;
       preview.src = dataUrl;
       preview.style.display = "block";
-      status.textContent = `Captured ${w}x${h} — running OCR...`;
       runOcr(dataUrl);
     }
 
@@ -140,34 +160,25 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
+        lastPhotoDataUrl = reader.result;
         preview.src = reader.result;
         preview.style.display = "block";
-        status.textContent = "Image loaded — running OCR...";
         runOcr(reader.result);
       };
       reader.readAsDataURL(file);
     }
 
     function saveLocal() {
-      const line = cleanOcrLine(box.value);
-      if (!line) {
-        status.textContent = "Nothing in first box to save";
-        return;
-      }
+      const block = normalizeKeepEnter(box.value);
+      if (!block) return;
       const existing = readStorage();
       const base = existing !== null ? existing : memorySaved;
-      const lines = base ? base.split("\n") : [];
-      if (lines[lines.length - 1] !== line) {
-        lines.push(line);
-      }
-      const updated = lines.join("\n");
+      const updated = base ? `${base}\n\n${block}` : block;
       memorySaved = updated;
       const ok = writeStorage(updated);
       savedBox.value = updated;
       box.value = "";
-      status.textContent = ok
-        ? `Appended to ocr.txt (${lines.length} total, ${new Date().toLocaleTimeString()})`
-        : `Saved in memory (${lines.length} total) — storage blocked`;
+      status.textContent = ok ? `Saved (${new Date().toLocaleTimeString()})` : "Saved in memory";
     }
 
     function clearLocal() {
@@ -182,11 +193,11 @@
       const content = savedBox.value || "";
       try {
         await navigator.clipboard.writeText(content);
-        status.textContent = "Copied ocr.txt to clipboard";
+        status.textContent = "Copied";
       } catch (_) {
         savedBox.focus();
         savedBox.select();
-        try { document.execCommand("copy"); status.textContent = "Copied"; } catch (_) { status.textContent = "Copy failed"; }
+        try { document.execCommand("copy"); status.textContent = "Copied"; } catch (_) {}
       }
     }
 
@@ -204,17 +215,58 @@
       status.textContent = "Downloaded ocr.txt";
     }
 
+    async function sendEmail() {
+      const content = box.value || savedBox.value || "";
+      const subject = new Date().toLocaleString();
+      if (!MAIL_ENDPOINT) {
+        status.textContent = "Set MAIL_ENDPOINT on a backend/Worker to send email with photo";
+        return;
+      }
+      status.textContent = "Sending...";
+      try {
+        const res = await fetch(MAIL_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subject,
+            text: content,
+            imageDataUrl: lastPhotoDataUrl || ""
+          })
+        });
+        status.textContent = res.ok ? `Sent (${subject})` : `Send failed (${res.status})`;
+      } catch (e) {
+        status.textContent = "Send error: " + (e && e.message ? e.message : e);
+      }
+    }
+
     snapBtn.addEventListener("click", snapFromVideo);
     fileInput.addEventListener("change", onFilePicked);
     saveBtn.addEventListener("click", saveLocal);
     clearBtn.addEventListener("click", clearLocal);
     copyBtn.addEventListener("click", copyText);
     dlBtn.addEventListener("click", downloadText);
+    mailBtn.addEventListener("click", sendEmail);
 
     async function startCamera() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        status.textContent = "Camera API unavailable — use Pick Image";
-        return;
-      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
       try {
-        const stream
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } }
+        });
+        video.srcObject = stream;
+        await video.play();
+        status.textContent = "Camera ready";
+      } catch (e) {
+        status.textContent = "Camera error: " + (e && e.message ? e.message : e);
+      }
+    }
+
+    const initial = readStorage();
+    memorySaved = initial !== null ? initial : "";
+    savedBox.value = memorySaved;
+    startCamera();
+  </script>
+</body>
+</html>
+
+```
