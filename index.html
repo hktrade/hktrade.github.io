@@ -11,9 +11,9 @@
     button { flex: 1; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; }
     #saveBtn { background: #1f883d; color: #fff; }
     #clearBtn { background: #cf222e; color: #fff; }
-    #testBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
-    #tokenBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
-    textarea { width: 100%; height: 220px; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
+    #copyBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
+    #dlBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
+    textarea { width: 100%; height: 240px; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
     #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
   </style>
   <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
@@ -21,88 +21,21 @@
 <body>
   <video id="video" autoplay playsinline muted></video>
   <div class="row">
-    <button id="saveBtn" onclick="saveScans()">Save</button>
-    <button id="clearBtn" onclick="clearScans()">Clear</button>
-    <button id="testBtn" onclick="testAuth()">Test</button>
-    <button id="tokenBtn" onclick="setToken()">Token</button>
+    <button id="saveBtn" onclick="saveLocal()">Save</button>
+    <button id="clearBtn" onclick="clearLocal()">Clear</button>
+    <button id="copyBtn" onclick="copyScans()">Copy</button>
+    <button id="dlBtn" onclick="downloadScans()">scans.txt</button>
   </div>
   <textarea id="box" placeholder="Scanned tracking numbers appear here..."></textarea>
   <div id="status"></div>
 
   <script>
-    const OWNER = "hktrade";
-    const REPO = "hktrade.github.io";
-    const PATH = "scans.txt";
-    const STORAGE_KEY = `gh_token_${OWNER}_${REPO}`;
-    const API_URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`;
-
+    const STORAGE_KEY = "hktrade_scans_txt";
     const video = document.getElementById("video");
     const box = document.getElementById("box");
     const status = document.getElementById("status");
-    let sha = null;
     let lastCode = "";
     let lastTime = 0;
-
-    function cleanToken(raw) {
-      return String(raw || "").replace(/[^\x21-\x7E]/g, "").trim();
-    }
-
-    function getToken() {
-      return cleanToken(localStorage.getItem(STORAGE_KEY));
-    }
-
-    function setToken() {
-      const current = getToken();
-      const input = prompt("Paste GitHub token:", current);
-      if (input === null) return;
-      const cleaned = cleanToken(input);
-      if (cleaned) {
-        localStorage.setItem(STORAGE_KEY, cleaned);
-        status.textContent = `Saved (${cleaned.slice(0, 7)}..., len=${cleaned.length})`;
-        testAuth();
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
-        status.textContent = "Token cleared";
-      }
-    }
-
-    function authHeader(token) {
-      if (!token) return null;
-      return token.startsWith("github_pat_") ? `Bearer ${token}` : `token ${token}`;
-    }
-
-    function apiHeaders(token) {
-      const auth = authHeader(token);
-      return {
-        ...(auth ? { "Authorization": auth } : {}),
-        "Accept": "application/vnd.github+json"
-      };
-    }
-
-    async function testAuth() {
-      const token = getToken();
-      if (!token) {
-        status.textContent = "No token stored — tap Token";
-        return;
-      }
-      status.textContent = "Testing token...";
-      try {
-        const res = await fetch("https://api.github.com/user", {
-          headers: apiHeaders(token),
-          cache: "no-store"
-        });
-        const data = await res.json().catch(() => ({}));
-        const scopes = res.headers.get("x-oauth-scopes") || "none";
-        if (!res.ok) {
-          status.textContent = `Auth failed: ${res.status} ${data.message || ""} [len=${token.length}, scopes=${scopes}]`;
-          return;
-        }
-        status.textContent = `Auth OK as ${data.login} [scopes=${scopes}]`;
-        loadScans();
-      } catch (e) {
-        status.textContent = `Auth error: ${e.message}`;
-      }
-    }
 
     function detectCourier(code) {
       if (/^SF\d/i.test(code)) return "SF";
@@ -123,83 +56,41 @@
       lastTime = now;
       const line = `${detectCourier(code)} | ${code}`;
       box.value = (box.value ? box.value + "\n" : "") + line;
+      localStorage.setItem(STORAGE_KEY, box.value);
       status.textContent = `Scanned: ${line}`;
       if (navigator.vibrate) navigator.vibrate(150);
     }
 
-    async function fetchLatestShaAndText(token) {
-      const res = await fetch(`${API_URL}?t=${Date.now()}`, {
-        headers: apiHeaders(token),
-        cache: "no-store"
-      });
-      if (res.status === 404) return { sha: null, text: "" };
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(`${res.status} ${data.message || "Load failed"}`);
-      }
-      const bytes = Uint8Array.from(atob((data.content || "").replace(/\n/g, "")), c => c.charCodeAt(0));
-      return { sha: data.sha, text: new TextDecoder().decode(bytes) };
+    function saveLocal() {
+      localStorage.setItem(STORAGE_KEY, box.value);
+      status.textContent = `Saved locally (${new Date().toLocaleTimeString()})`;
     }
 
-    async function loadScans() {
-      const token = getToken();
-      if (!token) {
-        status.textContent = "Tap Token to paste your GitHub token";
-        return;
-      }
-      try {
-        const latest = await fetchLatestShaAndText(token);
-        sha = latest.sha;
-        if (!box.value.trim()) box.value = latest.text;
-        status.textContent = `Loaded scans.txt (${token.slice(0, 7)}...)`;
-      } catch (e) {
-        status.textContent = `Load error: ${e.message}`;
-      }
-    }
-
-    async function writeScans(text, msg) {
-      const token = getToken();
-      if (!token) {
-        status.textContent = "Missing token — tap Token first";
-        setToken();
-        return;
-      }
-      status.textContent = "Saving...";
-      try {
-        const latest = await fetchLatestShaAndText(token);
-        sha = latest.sha;
-        const bytes = new TextEncoder().encode(text);
-        const chunkSize = 0x8000;
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += chunkSize) {
-          bin += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-        }
-        const body = {
-          message: msg,
-          content: btoa(bin),
-          ...(sha ? { sha } : {})
-        };
-        const res = await fetch(API_URL, {
-          method: "PUT",
-          headers: { ...apiHeaders(token), "Content-Type": "application/json" },
-          body: JSON.stringify(body)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(`${res.status} ${data.message || "Save failed"}`);
-        }
-        if (data.content) sha = data.content.sha;
-        box.value = text;
-        status.textContent = `Saved to scans.txt (${new Date().toLocaleTimeString()})`;
-      } catch (e) {
-        status.textContent = `Save error: ${e.message}`;
-      }
-    }
-
-    const saveScans = () => writeScans(box.value, "save scans.txt");
-    async function clearScans() {
+    function clearLocal() {
       box.value = "";
-      await writeScans("", "clear scans.txt");
+      localStorage.removeItem(STORAGE_KEY);
+      status.textContent = "Cleared";
+    }
+
+    async function copyScans() {
+      try {
+        await navigator.clipboard.writeText(box.value);
+        status.textContent = "Copied to clipboard";
+      } catch (_) {
+        box.select();
+        document.execCommand("copy");
+        status.textContent = "Copied";
+      }
+    }
+
+    function downloadScans() {
+      const blob = new Blob([box.value], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "scans.txt";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      status.textContent = "Downloaded scans.txt";
     }
 
     async function startCamera() {
@@ -235,7 +126,7 @@
       status.textContent = "Scanner not supported — type/paste codes manually";
     }
 
-    loadScans();
+    box.value = localStorage.getItem(STORAGE_KEY) || "";
     startCamera().catch(e => status.textContent = "Camera error: " + e.message);
   </script>
 </body>
