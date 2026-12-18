@@ -9,7 +9,7 @@
     video, img { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; display: block; }
     img { display: none; margin-top: 8px; border: 1px solid #444; }
     .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
-    button, .file-btn { flex: 1; min-width: 110px; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; text-align: center; box-sizing: border-box; }
+    button, .file-btn { flex: 1; min-width: 100px; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; text-align: center; box-sizing: border-box; }
     .file-btn { background: #262c36; color: #fff; display: inline-block; }
     #snapBtn { background: #8250df; color: #fff; }
     #saveBtn { background: #1f883d; color: #fff; }
@@ -17,6 +17,7 @@
     #copyBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
     #dlBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
     #mailBtn { background: #0969da; color: #fff; }
+    #resetPatBtn { flex: 0 0 auto; padding: 14px 12px; background: #6e7681; color: #fff; }
     label { display: block; font-size: 13px; color: #9ecbff; margin: 10px 0 4px; font-weight: 600; }
     textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; white-space: pre-wrap; }
     #box { height: 150px; }
@@ -42,6 +43,7 @@
     <button id="copyBtn" type="button">Copy</button>
     <button id="dlBtn" type="button">ocr.txt</button>
     <button id="mailBtn" type="button">Email</button>
+    <button id="resetPatBtn" type="button">Reset PAT</button>
   </div>
 
   <label for="box">Latest OCR (multi-line, Enter kept)</label>
@@ -73,6 +75,7 @@
     const copyBtn = document.getElementById("copyBtn");
     const dlBtn = document.getElementById("dlBtn");
     const mailBtn = document.getElementById("mailBtn");
+    const resetPatBtn = document.getElementById("resetPatBtn");
 
     let memorySaved = "";
     let lastPhotoDataUrl = "";
@@ -211,12 +214,24 @@
       status.textContent = "Downloaded ocr.txt";
     }
 
-    async function sendEmail() {
-      let token = sessionStorage.getItem(GH_TOKEN_KEY) || "";
+    function resetPat() {
+      try { sessionStorage.removeItem(GH_TOKEN_KEY); } catch (_) {}
+      status.textContent = "PAT cleared — tap Email to re-enter";
+    }
+
+    async function sendEmail(forcePrompt = false) {
+      if (forcePrompt) {
+        try { sessionStorage.removeItem(GH_TOKEN_KEY); } catch (_) {}
+      }
+      let token = "";
+      try { token = (sessionStorage.getItem(GH_TOKEN_KEY) || "").trim(); } catch (_) {}
+
       if (!token) {
-        token = (prompt("GitHub PAT (Actions write):") || "").trim();
+        const raw = prompt("Paste GitHub PAT (github_pat_ or ghp_, Actions R/W):");
+        if (raw === null) return;
+        token = raw.trim();
         if (!token) return;
-        sessionStorage.setItem(GH_TOKEN_KEY, token);
+        try { sessionStorage.setItem(GH_TOKEN_KEY, token); } catch (_) {}
       }
 
       const subject = new Date().toLocaleString();
@@ -250,10 +265,13 @@
             }
           })
         });
-        if (res.status === 401 || res.status === 403) {
-          sessionStorage.removeItem(GH_TOKEN_KEY);
+        const errText = res.status === 204 ? "" : await res.text();
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          try { sessionStorage.removeItem(GH_TOKEN_KEY); } catch (_) {}
         }
-        status.textContent = res.status === 204 ? `Queued (${subject})` : `Dispatch failed (${res.status})`;
+        status.textContent = res.status === 204
+          ? `Queued (${subject})`
+          : `Dispatch failed (${res.status}): ${errText || "Check PAT scope & repo access"}`;
       } catch (e) {
         status.textContent = "Dispatch error: " + (e && e.message ? e.message : e);
       }
@@ -265,7 +283,8 @@
     clearBtn.addEventListener("click", clearLocal);
     copyBtn.addEventListener("click", copyText);
     dlBtn.addEventListener("click", downloadText);
-    mailBtn.addEventListener("click", sendEmail);
+    mailBtn.addEventListener("click", () => sendEmail(false));
+    resetPatBtn.addEventListener("click", resetPat);
 
     async function startCamera() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
