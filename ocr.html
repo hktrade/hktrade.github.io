@@ -1,1 +1,225 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OCR</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 16px auto; padding: 0 12px; background: #111; color: #fff; }
+    video, img { width: 100%; max-height: 260px; background: #000; border-radius: 8px; object-fit: cover; display: block; }
+    img { display: none; margin-top: 8px; }
+    .row { display: flex; gap: 8px; margin: 10px 0; }
+    button, .file-btn { flex: 1; padding: 14px 10px; font-size: 15px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; text-align: center; box-sizing: border-box; }
+    .file-btn { background: #262c36; color: #fff; display: inline-block; }
+    #snapBtn { background: #8250df; color: #fff; }
+    #saveBtn { background: #1f883d; color: #fff; }
+    #clearBtn { background: #cf222e; color: #fff; }
+    #copyBtn { flex: 0 0 auto; padding: 14px 12px; background: #1f6feb; color: #fff; }
+    #dlBtn { flex: 0 0 auto; padding: 14px 12px; background: #30363d; color: #fff; }
+    label { display: block; font-size: 13px; color: #9ecbff; margin: 10px 0 4px; font-weight: 600; }
+    input[type="text"], textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; }
+    textarea { height: 240px; }
+    #savedBox { background: #14221a; border-color: #2ea043; color: #d2f4dc; }
+    #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
+    input[type="file"] { display: none; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <video id="video" autoplay playsinline muted></video>
+  <img id="preview" alt="Captured frame" />
 
+  <div class="row">
+    <button id="snapBtn" type="button">Scan Photo</button>
+    <label class="file-btn" for="fileInput">Pick Image</label>
+    <input id="fileInput" type="file" accept="image/*" capture="environment" />
+  </div>
+
+  <div class="row">
+    <button id="saveBtn" type="button">Save</button>
+    <button id="clearBtn" type="button">Clear</button>
+    <button id="copyBtn" type="button">Copy</button>
+    <button id="dlBtn" type="button">ocr.txt</button>
+  </div>
+
+  <label for="box">Latest OCR (1 line)</label>
+  <input id="box" type="text" placeholder="Printed Chinese/English text..." />
+
+  <label for="savedBox">Saved ocr.txt (accumulated)</label>
+  <textarea id="savedBox" readonly placeholder="Saved ocr.txt content will show here..."></textarea>
+  <div id="status"></div>
+
+  <canvas id="canvas" style="display:none;"></canvas>
+
+  <script>
+    const STORAGE_KEY = "hktrade_ocr_txt";
+    const video = document.getElementById("video");
+    const preview = document.getElementById("preview");
+    const canvas = document.getElementById("canvas");
+    const fileInput = document.getElementById("fileInput");
+    const box = document.getElementById("box");
+    const savedBox = document.getElementById("savedBox");
+    const status = document.getElementById("status");
+
+    const snapBtn = document.getElementById("snapBtn");
+    const saveBtn = document.getElementById("saveBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const copyBtn = document.getElementById("copyBtn");
+    const dlBtn = document.getElementById("dlBtn");
+
+    let memorySaved = "";
+    let busy = false;
+
+    function readStorage() {
+      try { return localStorage.getItem(STORAGE_KEY); } catch (_) { return null; }
+    }
+
+    function writeStorage(val) {
+      try { localStorage.setItem(STORAGE_KEY, val); return true; } catch (_) { return false; }
+    }
+
+    function removeStorage() {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    }
+
+    function cleanOcrLine(text) {
+      return String(text || "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    async function runOcr(source) {
+      if (busy) return;
+      if (!window.Tesseract) {
+        status.textContent = "OCR engine failed to load — type/paste manually";
+        return;
+      }
+      busy = true;
+      status.textContent = "Running printed OCR (chi_sim+eng)...";
+      try {
+        const res = await Tesseract.recognize(source, "chi_sim+eng", {
+          logger: (m) => {
+            if (m.status === "recognizing text" && typeof m.progress === "number") {
+              status.textContent = `OCR ${Math.round(m.progress * 100)}%...`;
+            }
+          }
+        });
+        const line = cleanOcrLine(res && res.data ? res.data.text : "");
+        box.value = line;
+        status.textContent = line ? "OCR done — check box, then Save" : "No printed text detected";
+      } catch (e) {
+        status.textContent = "OCR error: " + e.message;
+      } finally {
+        busy = false;
+      }
+    }
+
+    function snapFromVideo() {
+      if (!video.videoWidth || !video.videoHeight) {
+        status.textContent = "Camera not ready — use Pick Image";
+        return;
+      }
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+      preview.src = dataUrl;
+      preview.style.display = "block";
+      runOcr(dataUrl);
+    }
+
+    function onFilePicked() {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        preview.src = reader.result;
+        preview.style.display = "block";
+        runOcr(reader.result);
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function saveLocal() {
+      const line = cleanOcrLine(box.value);
+      if (!line) {
+        status.textContent = "Nothing in first box to save";
+        return;
+      }
+      const existing = readStorage();
+      const base = existing !== null ? existing : memorySaved;
+      const lines = base ? base.split("\n") : [];
+      if (lines[lines.length - 1] !== line) {
+        lines.push(line);
+      }
+      const updated = lines.join("\n");
+      memorySaved = updated;
+      const ok = writeStorage(updated);
+      savedBox.value = updated;
+      box.value = "";
+      status.textContent = ok
+        ? `Appended to ocr.txt (${lines.length} total, ${new Date().toLocaleTimeString()})`
+        : `Saved in memory (${lines.length} total) — storage blocked`;
+    }
+
+    function clearLocal() {
+      box.value = "";
+      memorySaved = "";
+      removeStorage();
+      savedBox.value = "";
+      status.textContent = "Cleared";
+    }
+
+    async function copyText() {
+      const content = savedBox.value || "";
+      try {
+        await navigator.clipboard.writeText(content);
+        status.textContent = "Copied ocr.txt to clipboard";
+      } catch (_) {
+        savedBox.focus();
+        savedBox.select();
+        try { document.execCommand("copy"); status.textContent = "Copied"; } catch (_) { status.textContent = "Copy failed"; }
+      }
+    }
+
+    function downloadText() {
+      const content = savedBox.value || "";
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "ocr.txt";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = "Downloaded ocr.txt";
+    }
+
+    snapBtn.addEventListener("click", snapFromVideo);
+    fileInput.addEventListener("change", onFilePicked);
+    saveBtn.addEventListener("click", saveLocal);
+    clearBtn.addEventListener("click", clearLocal);
+    copyBtn.addEventListener("click", copyText);
+    dlBtn.addEventListener("click", downloadText);
+
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        status.textContent = "Camera API unavailable — use Pick Image";
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" }
+      });
+      video.srcObject = stream;
+      await video.play();
+    }
+
+    const initial = readStorage();
+    memorySaved = initial !== null ? initial : "";
+    savedBox.value = memorySaved;
+    startCamera().catch(e => status.textContent = "Camera error: " + e.message);
+  </script>
+</body>
+</html>
