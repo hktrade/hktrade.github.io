@@ -24,10 +24,10 @@
 <body>
   <video id="video" autoplay playsinline muted></video>
   <div class="row">
-    <button id="saveBtn" onclick="saveLocal()">Save</button>
-    <button id="clearBtn" onclick="clearLocal()">Clear</button>
-    <button id="copyBtn" onclick="copyScans()">Copy</button>
-    <button id="dlBtn" onclick="downloadScans()">scans.txt</button>
+    <button id="saveBtn" type="button">Save</button>
+    <button id="clearBtn" type="button">Clear</button>
+    <button id="copyBtn" type="button">Copy</button>
+    <button id="dlBtn" type="button">scans.txt</button>
   </div>
   <label for="box">Latest Scan (1 line)</label>
   <input id="box" type="text" placeholder="Scanned tracking number..." />
@@ -41,6 +41,12 @@
     const box = document.getElementById("box");
     const savedBox = document.getElementById("savedBox");
     const status = document.getElementById("status");
+    const saveBtn = document.getElementById("saveBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const copyBtn = document.getElementById("copyBtn");
+    const dlBtn = document.getElementById("dlBtn");
+
+    let memorySaved = "";
     let lastCode = "";
     let lastTime = 0;
 
@@ -55,5 +61,155 @@
       return "Unknown";
     }
 
-    function getSaved() {
-      return localStorage.getItem(STORAGE_KEY)
+    function readStorage() {
+      try {
+        return localStorage.getItem(STORAGE_KEY);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function writeStorage(val) {
+      try {
+        localStorage.setItem(STORAGE_KEY, val);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function removeStorage() {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (_) {}
+    }
+
+    function syncSavedView() {
+      const stored = readStorage();
+      savedBox.value = stored !== null ? stored : memorySaved;
+    }
+
+    function recordCode(raw) {
+      const code = String(raw || "").trim();
+      const now = Date.now();
+      if (!code || (code === lastCode && now - lastTime < 2500)) return;
+      lastCode = code;
+      lastTime = now;
+      const line = `${detectCourier(code)} | ${code}`;
+      box.value = line;
+      status.textContent = `Scanned: ${line}`;
+      if (navigator.vibrate) {
+        try { navigator.vibrate(150); } catch (_) {}
+      }
+    }
+
+    function saveLocal() {
+      const line = String(box.value || "").trim();
+      if (!line) {
+        status.textContent = "Nothing in first box to save";
+        return;
+      }
+      const existing = readStorage();
+      const base = existing !== null ? existing : memorySaved;
+      const lines = base ? base.split("\n") : [];
+      if (lines[lines.length - 1] !== line) {
+        lines.push(line);
+      }
+      const updated = lines.join("\n");
+      memorySaved = updated;
+      const ok = writeStorage(updated);
+      savedBox.value = updated;
+      box.value = "";
+      status.textContent = ok
+        ? `Appended to scans.txt (${lines.length} total, ${new Date().toLocaleTimeString()})`
+        : `Saved in memory (${lines.length} total) — storage blocked`;
+    }
+
+    function clearLocal() {
+      box.value = "";
+      memorySaved = "";
+      removeStorage();
+      savedBox.value = "";
+      status.textContent = "Cleared";
+    }
+
+    async function copyScans() {
+      const content = savedBox.value || "";
+      try {
+        await navigator.clipboard.writeText(content);
+        status.textContent = "Copied scans.txt to clipboard";
+      } catch (_) {
+        savedBox.focus();
+        savedBox.select();
+        try {
+          document.execCommand("copy");
+          status.textContent = "Copied";
+        } catch (_) {
+          status.textContent = "Copy failed";
+        }
+      }
+    }
+
+    function downloadScans() {
+      const content = savedBox.value || "";
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "scans.txt";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = "Downloaded scans.txt";
+    }
+
+    saveBtn.addEventListener("click", saveLocal);
+    clearBtn.addEventListener("click", clearLocal);
+    copyBtn.addEventListener("click", copyScans);
+    dlBtn.addEventListener("click", downloadScans);
+
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        status.textContent = "Camera API unavailable — type/paste codes manually";
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" }
+      });
+      video.srcObject = stream;
+      await video.play();
+
+      if ("BarcodeDetector" in window) {
+        const detector = new BarcodeDetector({
+          formats: ["code_128", "code_39", "ean_13", "qr_code", "data_matrix"]
+        });
+        const scanLoop = async () => {
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length > 0) recordCode(codes[0].rawValue);
+          } catch (_) {}
+          requestAnimationFrame(scanLoop);
+        };
+        requestAnimationFrame(scanLoop);
+        return;
+      }
+
+      if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+        const reader = new window.ZXing.BrowserMultiFormatReader();
+        reader.decodeFromVideoElementContinuously(video, (result) => {
+          if (result) recordCode(result.getText());
+        });
+        return;
+      }
+
+      status.textContent = "Scanner not supported — type/paste codes manually";
+    }
+
+    const initial = readStorage();
+    memorySaved = initial !== null ? initial : "";
+    savedBox.value = memorySaved;
+    startCamera().catch(e => status.textContent = "Camera error: " + e.message);
+  </script>
+</body>
+</html>
