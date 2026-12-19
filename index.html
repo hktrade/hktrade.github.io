@@ -17,6 +17,7 @@
     textarea { width: 100%; font-size: 15px; padding: 10px; box-sizing: border-box; border-radius: 8px; border: 1px solid #444; background: #1b1b1b; color: #fff; white-space: pre-wrap; }
     #box { height: 70px; }
     #savedBox { height: 260px; background: #14221a; border-color: #2ea043; color: #d2f4dc; }
+    #matchBox { height: 150px; background: #1b1d24; border-color: #58a6ff; color: #e6edf3; }
     #status { font-size: 13px; color: #9ecbff; margin-top: 6px; min-height: 18px; word-break: break-word; }
   </style>
 </head>
@@ -37,15 +38,20 @@
   <textarea id="savedBox" readonly placeholder=""></textarea>
   <div id="status">Starting camera...</div>
 
+  <label for="matchBox">Match list (beep on scan match)</label>
+  <textarea id="matchBox" placeholder="Paste existing numbers (one per line)"></textarea>
+
   <canvas id="canvas" style="display:none;"></canvas>
 
   <script>
     const STORAGE_KEY = "hktrade_scans_txt";
+    const MATCH_STORAGE_KEY = "hktrade_match_list";
 
     const video = document.getElementById("video");
     const canvas = document.getElementById("canvas");
     const box = document.getElementById("box");
     const savedBox = document.getElementById("savedBox");
+    const matchBox = document.getElementById("matchBox");
     const status = document.getElementById("status");
 
     const saveBtn = document.getElementById("saveBtn");
@@ -54,21 +60,50 @@
     const dlBtn = document.getElementById("dlBtn");
 
     let memorySaved = "";
+    let audioCtx = null;
     let detector = null;
     let scanning = false;
     let lastCode = "";
     let lastCodeAt = 0;
 
-    function readStorage() {
-      try { return localStorage.getItem(STORAGE_KEY); } catch (_) { return null; }
+    function readStorage(key = STORAGE_KEY) {
+      try { return localStorage.getItem(key); } catch (_) { return null; }
     }
 
-    function writeStorage(val) {
-      try { localStorage.setItem(STORAGE_KEY, val); return true; } catch (_) { return false; }
+    function writeStorage(val, key = STORAGE_KEY) {
+      try { localStorage.setItem(key, val); return true; } catch (_) { return false; }
     }
 
-    function removeStorage() {
-      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    function removeStorage(key = STORAGE_KEY) {
+      try { localStorage.removeItem(key); } catch (_) {}
+    }
+
+    function beep() {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        if (!audioCtx) audioCtx = new Ctx();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 1046;
+        gain.gain.value = 0.2;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.14);
+      } catch (_) {}
+    }
+
+    function isMatched(code) {
+      const target = String(code || "").trim();
+      if (!target) return false;
+      const list = String(matchBox.value || "")
+        .split(/[\r\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return list.includes(target);
     }
 
     function stamp() {
@@ -131,7 +166,11 @@
         box.value = code;
       }
       const added = appendUniqueToSaved([code]);
-      status.textContent = added > 0 ? `Saved: ${code}` : `Duplicate: ${code}`;
+      const matched = isMatched(code);
+      if (matched) beep();
+      status.textContent = matched
+        ? `MATCH + ${added > 0 ? "Saved" : "Duplicate"}: ${code}`
+        : (added > 0 ? `Saved: ${code}` : `Duplicate: ${code}`);
     }
 
     function saveAll() {
@@ -140,7 +179,11 @@
       const latest = lines[lines.length - 1];
       box.value = latest;
       const added = appendUniqueToSaved([latest]);
-      status.textContent = added > 0 ? `Saved: ${latest}` : `Duplicate: ${latest}`;
+      const matched = isMatched(latest);
+      if (matched) beep();
+      status.textContent = matched
+        ? `MATCH + ${added > 0 ? "Saved" : "Duplicate"}: ${latest}`
+        : (added > 0 ? `Saved: ${latest}` : `Duplicate: ${latest}`);
     }
 
     function clearAll() {
@@ -188,6 +231,7 @@
       requestAnimationFrame(detectLoop);
     }
 
+    matchBox.addEventListener("input", () => writeStorage(matchBox.value, MATCH_STORAGE_KEY));
     saveBtn.addEventListener("click", saveAll);
     clearBtn.addEventListener("click", clearAll);
     savePhotoBtn.addEventListener("click", savePhotoSilently);
@@ -223,6 +267,8 @@
     const initial = readStorage();
     memorySaved = initial !== null ? getSavedLines(initial).join("\n") : "";
     savedBox.value = memorySaved;
+    const savedMatch = readStorage(MATCH_STORAGE_KEY);
+    if (savedMatch !== null) matchBox.value = savedMatch;
     startCamera();
   </script>
 </body>
