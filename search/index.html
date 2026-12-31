@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Tracking Search</title>
+    <style>
+        body { font-family: sans-serif; max-width: 800px; margin: 2rem auto; padding: 0 1rem; background: #f9f9f9; }
+        input { width: 100%; padding: 0.8rem; font-size: 1rem; margin-bottom: 1rem; border: 1px solid #ddd; border-radius: 4px; }
+        .result { background: white; border: 1px solid #eee; padding: 1rem; margin-bottom: 0.5rem; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    </style>
+</head>
+<body>
+    <h1>Tracking Search</h1>
+    <input type="text" id="searchInput" placeholder="Enter tracking number...">
+    <div id="results"></div>
+    <script>
+        let data = [];
+        fetch('data.json').then(r => r.json()).then(json => {
+            data = json;
+            document.getElementById('searchInput').addEventListener('input', handleSearch);
+        });
+        async function handleSearch(e) {
+            const query = e.target.value.trim();
+            const resultsDiv = document.getElementById('results');
+            resultsDiv.innerHTML = '';
+            if (!query) return;
+            const salt = "hktrade_search_salt_v1";
+            const encoder = new TextEncoder();
+            const dataBuffer = encoder.encode(query + salt);
+            const hashBuffer = await crypto.subtle.digest('SHA-256', dataBuffer);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            const queryHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+            const matches = data.filter(item => item.tracking_hash === queryHash);
+            if (matches.length === 0) {
+                resultsDiv.innerHTML = '<p>No results found.</p>';
+                return;
+            }
+            matches.forEach(item => {
+                const div = document.createElement('div');
+                div.className = 'result';
+                let content = '';
+                for (const [key, value] of Object.entries(item)) {
+                    if (key !== 'tracking_hash') content += `<strong>${key}:</strong> ${value}<br>`;
+                }
+                div.innerHTML = content;
+                resultsDiv.appendChild(div);
+            });
+        }
+    </script>
+</body>
+</html>
