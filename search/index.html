@@ -1,4 +1,3 @@
-<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -28,11 +27,9 @@
             const raw = document.getElementById('searchInput').value;
             const resultsDiv = document.getElementById('results');
             resultsDiv.innerHTML = '<p>Searching...</p>';
-            
-            // Split by comma, newline, tab, or space
-            const queries = raw.split(/[,
-	\s]+/).map(s => s.trim()).filter(s => s.length > 0);
-            
+
+            const queries = raw.split(/[,\n\t\s]+/).map(s => s.trim()).filter(s => s.length > 0);
+
             if (queries.length === 0) {
                 resultsDiv.innerHTML = '<p>Please enter at least one tracking number.</p>';
                 return;
@@ -40,8 +37,7 @@
 
             const salt = "hktrade_search_salt_v1";
             const encoder = new TextEncoder();
-            
-            // Hash all queries
+
             const queryHashes = await Promise.all(queries.map(async q => {
                 const dataBuffer = encoder.encode(q + salt);
                 const hashBuffer = await crypto.subtle.digest('SHA-256', dataBuffer);
@@ -49,28 +45,25 @@
                 return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
             }));
 
-            // Find matches
             const hashMap = new Map(queryHashes.map((h, i) => [h, queries[i]]));
             const matches = data.filter(item => hashMap.has(item.tracking_hash));
-            
+
             resultsDiv.innerHTML = '';
-            
+
             if (matches.length === 0) {
                 resultsDiv.innerHTML = '<p class="not-found">❌ No results found for any of the tracking numbers.</p>';
                 return;
             }
 
-            // Display Results
             matches.forEach(item => {
                 const div = document.createElement('div');
                 div.className = 'result';
-                
+
                 let content = '';
-                // Show Package Tag if available
                 if (item.package_no) {
                     content += `<span class="pkg-tag">📦 ${item.package_no}</span><br>`;
                 }
-                
+
                 for (const [key, value] of Object.entries(item)) {
                     if (key !== 'tracking_hash' && key !== 'package_no') {
                         content += `<strong>${key}:</strong> ${value}<br>`;
@@ -79,16 +72,14 @@
                 div.innerHTML = content;
                 resultsDiv.appendChild(div);
             });
-            
-            // Show which ones were NOT found
+
             const foundHashes = new Set(matches.map(m => m.tracking_hash));
             const notFound = queries.filter((q, i) => !foundHashes.has(queryHashes[i]));
             if (notFound.length > 0) {
                 resultsDiv.innerHTML += `<p class="not-found">⚠️ Not found: ${notFound.join(', ')}</p>`;
             }
         }
-        
-        // Allow Enter key to trigger search in textarea
+
         document.getElementById('searchInput').addEventListener('keydown', function(e) {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
