@@ -49,7 +49,8 @@ async function search() {
   const found = new Set();
   let html = '';
 
-  for (const item of data) {
+  // newest batch first, so fixed records win over old bad records
+  for (const item of [...data].reverse()) {
     if (!map.has(item.tracking_hash)) continue;
     if (found.has(item.tracking_hash)) continue;
     if (!item.package_no) continue;
