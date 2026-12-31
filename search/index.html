@@ -12,7 +12,7 @@ button{padding:.8rem 2rem;background:#0366d6;color:#fff;border:0;border-radius:4
 </style></head><body>
 <h1>Tracking Search</h1>
 <p>Paste tracking numbers, search is automatic:</p>
-<textarea id="q" placeholder="SF2065818866917"></textarea><br><br>
+<textarea id="q" placeholder="79045536625711"></textarea><br><br>
 <button id="btn" type="button">SEARCH</button>
 <div id="r" style="margin-top:1rem"></div>
 <script>
@@ -30,7 +30,6 @@ let ready = (async () => {
     } catch(e) {}
   }
 })();
-
 async function search() {
   const queries = document.getElementById('q').value.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
   const box = document.getElementById('r');
