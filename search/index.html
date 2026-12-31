@@ -5,19 +5,19 @@
     <title>Tracking Search</title>
     <style>
         body { font-family: sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #f9f9f9; }
-        textarea { width: 100%; height: 100px; padding: 0.8rem; font-size: 1rem; margin-bottom: 0.5rem; border: 1px solid #ddd; border-radius: 4px; resize: vertical; }
-        button { padding: 0.8rem 2rem; font-size: 1rem; background: #0366d6; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        textarea { width: 100%; height: 120px; padding: 0.8rem; font-size: 1rem; margin-bottom: 0.5rem; border: 1px solid #ddd; border-radius: 4px; resize: vertical; box-sizing: border-box; }
+        button { padding: 0.8rem 2rem; font-size: 1rem; background: #0366d6; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
         button:hover { background: #0255b3; }
         .result { background: white; border: 1px solid #eee; padding: 1rem; margin-bottom: 0.5rem; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
-        .pkg-tag { display: inline-block; background: #e1f5fe; color: #0277bd; padding: 2px 8px; border-radius: 12px; font-size: 0.85rem; margin-bottom: 0.5rem; font-weight: bold; }
-        .not-found { color: #d32f2f; font-weight: bold; }
+        .pkg-tag { display: inline-block; background: #e1f5fe; color: #0277bd; padding: 4px 10px; border-radius: 12px; font-size: 0.9rem; margin-bottom: 0.5rem; font-weight: bold; border: 1px solid #b3e5fc; }
+        .not-found { color: #d32f2f; font-weight: bold; margin-top: 1rem; padding: 0.5rem; background: #ffebee; border-radius: 4px; }
     </style>
 </head>
 <body>
     <h1>🔍 Multi-Tracking Search</h1>
     <p>Paste multiple tracking numbers (separated by space, comma, or newline):</p>
     <textarea id="searchInput" placeholder="KY4001052861043-1&#10;79020087869484&#10;777429488743374"></textarea>
-    <button onclick="handleSearch()">Search</button>
+    <button onclick="handleSearch()">SEARCH</button>
     <div id="results" style="margin-top: 1rem;"></div>
 
     <script>
@@ -60,12 +60,13 @@
                 return;
             }
 
-            // Group by package if possible
+            // Display Results
             matches.forEach(item => {
                 const div = document.createElement('div');
                 div.className = 'result';
                 
                 let content = '';
+                // Show Package Tag if available
                 if (item.package_no) {
                     content += `<span class="pkg-tag">📦 ${item.package_no}</span><br>`;
                 }
