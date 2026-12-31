@@ -4,48 +4,96 @@
     <meta charset="UTF-8">
     <title>Tracking Search</title>
     <style>
-        body { font-family: sans-serif; max-width: 800px; margin: 2rem auto; padding: 0 1rem; background: #f9f9f9; }
-        input { width: 100%; padding: 0.8rem; font-size: 1rem; margin-bottom: 1rem; border: 1px solid #ddd; border-radius: 4px; }
+        body { font-family: sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #f9f9f9; }
+        textarea { width: 100%; height: 100px; padding: 0.8rem; font-size: 1rem; margin-bottom: 0.5rem; border: 1px solid #ddd; border-radius: 4px; resize: vertical; }
+        button { padding: 0.8rem 2rem; font-size: 1rem; background: #0366d6; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #0255b3; }
         .result { background: white; border: 1px solid #eee; padding: 1rem; margin-bottom: 0.5rem; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .pkg-tag { display: inline-block; background: #e1f5fe; color: #0277bd; padding: 2px 8px; border-radius: 12px; font-size: 0.85rem; margin-bottom: 0.5rem; font-weight: bold; }
+        .not-found { color: #d32f2f; font-weight: bold; }
     </style>
 </head>
 <body>
-    <h1>Tracking Search</h1>
-    <input type="text" id="searchInput" placeholder="Enter tracking number...">
-    <div id="results"></div>
+    <h1>🔍 Multi-Tracking Search</h1>
+    <p>Paste multiple tracking numbers (separated by space, comma, or newline):</p>
+    <textarea id="searchInput" placeholder="KY4001052861043-1&#10;79020087869484&#10;777429488743374"></textarea>
+    <button onclick="handleSearch()">Search</button>
+    <div id="results" style="margin-top: 1rem;"></div>
+
     <script>
         let data = [];
-        fetch('data.json').then(r => r.json()).then(json => {
-            data = json;
-            document.getElementById('searchInput').addEventListener('input', handleSearch);
-        });
-        async function handleSearch(e) {
-            const query = e.target.value.trim();
+        fetch('data.json').then(r => r.json()).then(json => { data = json; });
+
+        async function handleSearch() {
+            const raw = document.getElementById('searchInput').value;
             const resultsDiv = document.getElementById('results');
-            resultsDiv.innerHTML = '';
-            if (!query) return;
-            const salt = "hktrade_search_salt_v1";
-            const encoder = new TextEncoder();
-            const dataBuffer = encoder.encode(query + salt);
-            const hashBuffer = await crypto.subtle.digest('SHA-256', dataBuffer);
-            const hashArray = Array.from(new Uint8Array(hashBuffer));
-            const queryHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-            const matches = data.filter(item => item.tracking_hash === queryHash);
-            if (matches.length === 0) {
-                resultsDiv.innerHTML = '<p>No results found.</p>';
+            resultsDiv.innerHTML = '<p>Searching...</p>';
+            
+            // Split by comma, newline, tab, or space
+            const queries = raw.split(/[,
+	\s]+/).map(s => s.trim()).filter(s => s.length > 0);
+            
+            if (queries.length === 0) {
+                resultsDiv.innerHTML = '<p>Please enter at least one tracking number.</p>';
                 return;
             }
+
+            const salt = "hktrade_search_salt_v1";
+            const encoder = new TextEncoder();
+            
+            // Hash all queries
+            const queryHashes = await Promise.all(queries.map(async q => {
+                const dataBuffer = encoder.encode(q + salt);
+                const hashBuffer = await crypto.subtle.digest('SHA-256', dataBuffer);
+                const hashArray = Array.from(new Uint8Array(hashBuffer));
+                return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+            }));
+
+            // Find matches
+            const hashMap = new Map(queryHashes.map((h, i) => [h, queries[i]]));
+            const matches = data.filter(item => hashMap.has(item.tracking_hash));
+            
+            resultsDiv.innerHTML = '';
+            
+            if (matches.length === 0) {
+                resultsDiv.innerHTML = '<p class="not-found">❌ No results found for any of the tracking numbers.</p>';
+                return;
+            }
+
+            // Group by package if possible
             matches.forEach(item => {
                 const div = document.createElement('div');
                 div.className = 'result';
+                
                 let content = '';
+                if (item.package_no) {
+                    content += `<span class="pkg-tag">📦 ${item.package_no}</span><br>`;
+                }
+                
                 for (const [key, value] of Object.entries(item)) {
-                    if (key !== 'tracking_hash') content += `<strong>${key}:</strong> ${value}<br>`;
+                    if (key !== 'tracking_hash' && key !== 'package_no') {
+                        content += `<strong>${key}:</strong> ${value}<br>`;
+                    }
                 }
                 div.innerHTML = content;
                 resultsDiv.appendChild(div);
             });
+            
+            // Show which ones were NOT found
+            const foundHashes = new Set(matches.map(m => m.tracking_hash));
+            const notFound = queries.filter((q, i) => !foundHashes.has(queryHashes[i]));
+            if (notFound.length > 0) {
+                resultsDiv.innerHTML += `<p class="not-found">⚠️ Not found: ${notFound.join(', ')}</p>`;
+            }
         }
+        
+        // Allow Enter key to trigger search in textarea
+        document.getElementById('searchInput').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSearch();
+            }
+        });
     </script>
 </body>
 </html>
