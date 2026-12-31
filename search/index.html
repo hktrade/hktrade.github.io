@@ -1,55 +1,79 @@
-<!DOCTYPE html><html><head><meta charset="UTF-8">
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tracking Search</title>
-<style>body{font-family:sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;background:#f9f9f9}
+<style>
+body{font-family:sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;background:#f9f9f9}
 textarea{width:100%;height:120px;padding:.8rem;font-size:1rem;box-sizing:border-box}
 button{padding:.8rem 2rem;background:#0366d6;color:#fff;border:0;border-radius:4px;font-weight:bold;cursor:pointer}
 .result{background:#fff;border:1px solid #eee;padding:1rem;margin:.5rem 0;border-radius:4px}
-.pkg{display:inline-block;background:#e1f5fe;color:#0277bd;padding:4px 10px;border-radius:12px;font-weight:bold}
-.not{color:#d32f2f;font-weight:bold}</style></head><body>
+.pkg{display:inline-block;background:#e1f5fe;color:#0277bd;padding:4px 10px;border-radius:12px;font-weight:bold;margin-bottom:.5rem}
+.not{color:#d32f2f;font-weight:bold}
+</style></head><body>
 <h1>Tracking Search</h1>
 <p>Paste tracking numbers, search is automatic:</p>
-<textarea id="q" placeholder="KY4001052861043-1"></textarea><br>
+<textarea id="q" placeholder="KY4001052861043-1"></textarea><br><br>
 <button id="btn" type="button">SEARCH</button>
-<div id="r"></div>
+<div id="r" style="margin-top:1rem"></div>
 <script>
-let data=[], ready=null;
-async function load(){
-  let files=['data.json'];
-  try{ const m=await (await fetch('manifest.json?t='+Date.now())).json(); files=m.files; }catch(e){}
-  for(const f of files){
-    try{ const j=await (await fetch(f+'?t='+Date.now())).json(); data=data.concat(j); }catch(e){}
+let data = [];
+let ready = (async () => {
+  let files = [];
+  try {
+    const m = await (await fetch('manifest.json?t=' + Date.now())).json();
+    files = m.files || [];
+  } catch(e) {}
+  for (const f of files) {
+    try {
+      const j = await (await fetch(f + '?t=' + Date.now())).json();
+      data = data.concat(j);
+    } catch(e) {}
   }
-}
-ready=load();
-async function search(){
-  const raw=document.getElementById('q').value;
-  const queries=raw.split(/[,\s]+/).map(s=>s.trim()).filter(Boolean);
-  const box=document.getElementById('r');
-  if(!queries.length){box.innerHTML='';return;}
-  box.innerHTML='Searching...';
-  await ready;  // FIX: wait for data, button now works
-  const salt="hktrade_search_salt_v1", enc=new TextEncoder();
-  const hashes=await Promise.all(queries.map(async q=>{
-    const b=await crypto.subtle.digest('SHA-256',enc.encode(q+salt));
-    return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+})();
+
+async function search() {
+  const queries = document.getElementById('q').value.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  const box = document.getElementById('r');
+  if (!queries.length) { box.innerHTML = ''; return; }
+  box.innerHTML = 'Searching...';
+  await ready;
+
+  const salt = "hktrade_search_salt_v1";
+  const enc = new TextEncoder();
+  const hashes = await Promise.all(queries.map(async q => {
+    const b = await crypto.subtle.digest('SHA-256', enc.encode(q + salt));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
   }));
-  const map=new Map(hashes.map((h,i)=>[h,queries[i]]));
-  const found=new Set(); let html='';
-  for(const item of data){
-    if(!map.has(item.tracking_hash)) continue;
+
+  const map = new Map(hashes.map((h, i) => [h, queries[i]]));
+  const found = new Set();
+  let html = '';
+
+  for (const item of data) {
+    if (!map.has(item.tracking_hash)) continue;
+    if (found.has(item.tracking_hash)) continue;
+    if (!item.package_no) continue;
     found.add(item.tracking_hash);
-    html+='<div class="result"><span class="pkg">Package: '+(item.package_no||'-')+'</span><br><b>Tracking:</b> '+map.get(item.tracking_hash)+'<br>';
-    for(const [k,v] of Object.entries(item)){
-      if(k!=='tracking_hash'&&k!=='package_no') html+='<b>'+k+':</b> '+v+'<br>';
+    html += '<div class="result"><span class="pkg">Package: ' + item.package_no + '</span><br>';
+    html += '<b>Tracking:</b> ' + map.get(item.tracking_hash) + '<br>';
+    for (const [k, v] of Object.entries(item)) {
+      if (k !== 'tracking_hash' && k !== 'package_no') {
+        html += '<b>' + k + ':</b> ' + v + '<br>';
+      }
     }
-    html+='</div>';
+    html += '</div>';
   }
-  const missing=queries.filter((q,i)=>!found.has(hashes[i]));
-  if(missing.length) html+='<p class="not">Not found: '+missing.join(', ')+'</p>';
-  box.innerHTML=html||'<p class="not">No results</p>';
+
+  const missing = queries.filter((q, i) => !found.has(hashes[i]));
+  if (missing.length) html += '<p class="not">Not found: ' + missing.join(', ') + '</p>';
+  box.innerHTML = html || '<p class="not">No results</p>';
 }
+
 let timer;
-document.getElementById('q').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(search,300);});
-document.getElementById('btn').addEventListener('click',search);
-</script></body></html>
+document.getElementById('q').addEventListener('input', () => {
+  clearTimeout(timer);
+  timer = setTimeout(search, 300);
+});
+document.getElementById('btn').addEventListener('click', search);
+</script>
+</body></html>
